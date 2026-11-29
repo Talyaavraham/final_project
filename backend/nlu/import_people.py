@@ -47,7 +47,8 @@ def convert(rows):
             continue
         kind = KIND[meant]
         obj_he = (r.get("איזה חפץ") or "").strip()
-        obj = OBJECT.get(obj_he, "") if obj_he else ""
+        # an object typed in by hand ("חבילה", "בגדים שחורים") is one the system has no detector for: like "חפץ אחר"
+        obj = OBJECT.get(obj_he.rstrip("\\ "), None) if obj_he else ""
         if kind in NEEDS_OBJECT:
             if obj is None:                      # an object the system has no detector for: it should refuse
                 kind, obj = "none", ""

@@ -18,7 +18,8 @@ def test_convert():
         row("מישהו עם חרב", "מחזיק חפץ", "חפץ אחר"),
         row("מישהו נראה חשוד", "משהו אחר (המערכת לא יודעת)"),
         row("מישהו לוקח", "חוטף / לוקח חפץ"),          # no object: skipped
+        row("מישהו לוקח חבילה מהדלת", "מרים חפץ", "חבילה\\"),  # an object typed by hand: refuse
         row("", "")])
     assert [(r["kind"], r["object"], r["hands"]) for r in recs] == [
-        ("raise_object", "knife", 0), ("hands_up", "", 2), ("person", "", 0), ("none", "", 0), ("none", "", 0)]
+        ("raise_object", "knife", 0), ("hands_up", "", 2), ("person", "", 0), ("none", "", 0), ("none", "", 0), ("none", "", 0)]
     assert recs[2]["min_people"] == 3 and len(skipped) == 1
