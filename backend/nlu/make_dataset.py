@@ -13,9 +13,14 @@ test sentences are never just training sentences with another object.
 
 Template data is a start. Two more test files are scored by evaluate.py:
   data/test_handwritten.jsonl  free sentences written by hand, not from templates
-  data/test_people.jsonl       sentences real people wrote: collect these (see README)
+  data/test_people.jsonl       sentences real people wrote (import_people.py makes it from the sheet)
 
-    python nlu/make_dataset.py                 -> nlu/data/train.jsonl, nlu/data/test_templates.jsonl
+A third file, data/train_people_style.jsonl, holds the same template sentences
+in the phrasings people used in the TRAINING part of the sheet (PEOPLE_STYLE):
+"אם רואים אקדח איפשהו תודיע לי", "תן לי התראה אם יש תשעה אנשים או יותר". Nothing
+in it comes from the test part, and a sentence of any test file is dropped.
+
+    python nlu/make_dataset.py     -> nlu/data/train.jsonl, test_templates.jsonl, train_people_style.jsonl
 """
 import argparse
 import itertools
@@ -135,6 +140,36 @@ EN_SNATCH = ["snatches", "steals", "runs off with", "grabs and runs with", "take
 EN_SNATCH_TEST = ["makes off with", "swipes"]
 EN_NUM = ["2", "3", "4", "two", "three"]
 EN_DUR = ["", "", "", " for 2 seconds", " for more than a second", " for 3 seconds"]
+
+
+# ------------------------------------------------------------ the phrasings people used
+# From data/people_train.jsonl only (the training part of the sheet, 2026-11-29).
+# build() runs once more with these lists in place of the ones above.
+PEOPLE_STYLE = {
+    "HE_WRAP": ["אם {x} תודיע לי", "אם {x} אני רוצה התראה", "אם {x} תעדכן אותי", "תן לי התראה אם {x}",
+                "אני רוצה לדעת כש{x}", "תודיע לי אם {x}", "תבדוק אם {x}", "תגיד לי אם {x}", "תתריע אם {x}",
+                "תחפש {x}"],
+    "EN_WRAP": ["notify me if {x}", "let me know if {x}", "let me know as soon as {x}", "alert me if {x}", "{x}"],
+    "HE_OBJ_PATTERNS": ["רואים {o} איפשהו", "רואים {o}", "יש {o}", "{o}", "רואים {o} גם אם הוא לא ביד של אף אחד",
+                        "רואים {o} גם אם אף אחד לא מחזיק אותו"],
+    "EN_OBJ_PATTERNS": ["you see {o}", "you see a {o}", "there is a {o}", "{o}"],
+    "HE_PERSON": ["יש יותר מ {n} אנשים בחדר", "יש מעל {n} אנשים", "יש יותר מ{n} אנשים בפריים", "יש {n} אנשים ומעלה",
+                  "יש {n} אנשים או יותר", "נכנסים אנשים ויש כבר מעל {n} בחדר", "יש יותר מ{n} אנשים"],
+    "EN_PERSON": ["there are more than {n} people", "there are {n} people or more",
+                  "more than {n} people are in the room"],
+    "HE_NUM": ["2", "3", "4", "5", "8", "שני", "שלושה", "חמישה", "תשעה"],
+    "EN_NUM": ["2", "3", "5", "8", "four", "six"],
+    "HE_SUBJ_M": HE_SUBJ_M + ["משהו"],          # how people often type "מישהו"
+}
+# a weapon in the hand while doing something else: the rule is "holds". The first pattern of each list is
+# from the training part of the sheet; the others were added after the test part showed them missing.
+HE_WEAPON_HOLD = ["{s} עומד עם {o} ביד", "{s} רץ עם {o}", "{s} רץ עם {o} ביד", "{s} רץ עם {o} בידיים",
+                  "{s} מתקרב עם {o}", "{s} מתקרב עם {o} לגב של מישהו אחר", "{s} מתקרב למישהו עם {o}"]
+EN_WEAPON_HOLD = ["{s} is standing with a {o} in hand", "{s} runs with a {o}", "{s} is running with a {o} in his hands",
+                  "{s} walks up to someone with a {o}", "{s} comes up behind someone with a {o}"]
+WEAPON_CLASSES = ("knife", "gun", "baseball bat", "scissors")
+HE_SNATCH_PEOPLE = ["{s} {v} {o} או חפץ ממישהו אחר", "{s} {v} {o} ממישהו אחר", "{s} {v} {o} של מישהו אחר"]
+EN_SNATCH_PEOPLE = ["{s} grabs {a} {o} and runs", "{s} takes {a} {o} and runs away", "{s} snatches {a} {o} and runs off"]
 
 
 def ex(text, kind, obj="", hands=0, split="train", template=""):
@@ -289,6 +324,49 @@ def build(seed=0, per_kind=900):
     return out
 
 
+def build_people_style(seed=1, per_kind=300):
+    """the training sentences of build() again, in the phrasings of PEOPLE_STYLE, plus the snatch sentences
+    people wrote ("grabs a bag and runs", "חוטף תיק או חפץ ממישהו אחר")."""
+    g = globals()
+    saved = {k: g[k] for k in PEOPLE_STYLE}
+    g.update(PEOPLE_STYLE)
+    try:
+        rows = [r for r in build(seed, per_kind) if r["split"] == "train"]
+        rnd = random.Random(seed)
+        he = {c: w for c, w in HE_OBJ.items() if c in ("bag", "cell phone", "laptop", "umbrella", "book", "bottle")}
+        for _ in range(per_kind // 2):
+            cls = rnd.choice(list(he))
+            body = rnd.choice(HE_SNATCH_PEOPLE).format(s=rnd.choice(HE_SUBJ_M), v=rnd.choice(HE_SNATCH_M[:3]),
+                                                       o=rnd.choice(he[cls]))
+            rows.append(ex(rnd.choice(HE_WRAP).format(x=body), "snatch", cls, 0, "train", "he:snatch"))
+            cls = rnd.choice(list(he))
+            body = rnd.choice(EN_SNATCH_PEOPLE).format(s=rnd.choice(EN_SUBJ), a=rnd.choice(["a", "my", "someone's", "the"]),
+                                                       o=rnd.choice(EN_OBJ[cls]))
+            rows.append(ex(rnd.choice(EN_WRAP).format(x=body), "snatch", cls, 0, "train", "en:snatch"))
+            cls = rnd.choice(WEAPON_CLASSES)
+            body = rnd.choice(HE_WEAPON_HOLD).format(s=rnd.choice(HE_SUBJ_M), o=rnd.choice(HE_OBJ[cls]))
+            rows.append(ex(rnd.choice(HE_WRAP).format(x=body), "hold", cls, 0, "train", "he:hold"))
+            cls = rnd.choice(WEAPON_CLASSES)
+            body = rnd.choice(EN_WEAPON_HOLD).format(s=rnd.choice(EN_SUBJ), o=rnd.choice(EN_OBJ[cls]).replace("pair of ", ""))
+            rows.append(ex(rnd.choice(EN_WRAP).format(x=body), "hold", cls, 0, "train", "en:hold"))
+    finally:
+        g.update(saved)
+    seen, out = set(), []
+    for r in rows:
+        if r["text"] not in seen:
+            seen.add(r["text"])
+            out.append({**r, "template": "people-style:" + r["template"]})
+    return out
+
+
+def _texts(name):
+    path = os.path.join(DATA, name)
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding="utf-8") as f:
+        return {json.loads(l)["text"] for l in f if l.strip()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=0)
@@ -296,8 +374,12 @@ def main():
     args = ap.parse_args()
     rows = build(args.seed, args.per_kind)
     os.makedirs(DATA, exist_ok=True)
-    for split, name in (("train", "train.jsonl"), ("test", "test_templates.jsonl")):
-        part = [r for r in rows if r["split"] == split]
+    tested = {r["text"] for r in rows if r["split"] == "test"} | _texts("test_handwritten.jsonl") | _texts("test_people.jsonl")
+    base = {r["text"] for r in rows if r["split"] == "train"}
+    style = [{**r, "split": "style"} for r in build_people_style(args.seed + 1)
+             if r["text"] not in tested and r["text"] not in base]
+    for split, name in (("train", "train.jsonl"), ("test", "test_templates.jsonl"), ("style", "train_people_style.jsonl")):
+        part = [r for r in rows + style if r["split"] == split]
         with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
             for r in part:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")

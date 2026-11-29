@@ -10,7 +10,11 @@ on top of a sentence encoder.
     python nlu/make_dataset.py                       # the template sentences
     python nlu/train.py                              # -> nlu/model.npz  (encoder: hash, seconds on a CPU)
     python nlu/train.py --encoder minilm             # multilingual sentence encoder (download ~470 MB)
-    python nlu/train.py --extra nlu/data/people_train.jsonl   # + sentences people wrote
+    python nlu/train.py --extra FILE FILE@10         # other extra files; "@10" = each sentence counts as 10
+
+By default two extra files are added when they exist (data/):
+    train_people_style.jsonl    template sentences in the phrasings people used (make_dataset.py)
+    people_train.jsonl@10       the training part of the sentences people wrote (import_people.py)
     python nlu/evaluate.py                           # how good is it?
 """
 import argparse
@@ -33,13 +37,17 @@ def read(path):
         return [json.loads(l) for l in f if l.strip()]
 
 
-def fit_head(X, y, C):
+PEOPLE_WEIGHT = 10          # 16 sentences next to 16,000 template sentences
+DEFAULT_EXTRA = ["train_people_style.jsonl", f"people_train.jsonl@{PEOPLE_WEIGHT}"]
+
+
+def fit_head(X, y, C, weight):
     from sklearn.linear_model import LogisticRegression
     labels = sorted(set(y))
     if len(labels) == 1:                   # one class only: constant head
         return np.zeros((X.shape[1], 1), np.float16), np.zeros(1, np.float32), labels
     clf = LogisticRegression(C=C, max_iter=3000, class_weight="balanced")
-    clf.fit(X, y)
+    clf.fit(X, y, sample_weight=weight)
     W, b = clf.coef_.T, clf.intercept_
     if W.shape[1] == 1:                    # binary: sklearn keeps one column
         W, b = np.hstack([-W, W]), np.array([-b[0], b[0]])
@@ -49,15 +57,27 @@ def fit_head(X, y, C):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--train", default=os.path.join(HERE, "data", "train.jsonl"))
-    ap.add_argument("--extra", nargs="*", default=[], help="more training files (same format)")
+    ap.add_argument("--extra", nargs="*", default=None,
+                    help='more training files (same format), "FILE@W" = weight W per sentence; '
+                         "default: the people files of nlu/data that exist")
     ap.add_argument("--encoder", default="hash", choices=["hash", "minilm"])
     ap.add_argument("--C", type=float, default=10.0, help="inverse regularisation strength")
     ap.add_argument("--out", default=os.path.join(HERE, "model.npz"))
     args = ap.parse_args()
 
     rows = read(args.train)
-    for p in args.extra:
-        rows += read(p)
+    weight = [1.0] * len(rows)
+    extra = args.extra
+    if extra is None:
+        extra = [os.path.join(HERE, "data", e) for e in DEFAULT_EXTRA]
+        extra = [e for e in extra if os.path.isfile(e.partition("@")[0])]
+    for e in extra:
+        path, _, w = e.partition("@")
+        more = read(path)
+        rows += more
+        weight += [float(w or 1)] * len(more)
+        print(f"+ {len(more)} sentences from {os.path.basename(path)}" + (f" (weight {w})" if w else ""))
+    weight = np.array(weight, np.float32)
     t0 = time.time()
     enc = make_encoder(args.encoder)
     X = enc.sparse_matrix([r["text"] for r in rows])
@@ -71,7 +91,7 @@ def main():
     }
     for name, idx in heads.items():
         y = [str(rows[i][name]) for i in idx]
-        W, b, labels = fit_head(X[idx], y, args.C)
+        W, b, labels = fit_head(X[idx], y, args.C, weight[idx])
         out[f"{name}_W"], out[f"{name}_b"], out[f"{name}_labels"] = W, b, np.array(labels)
         print(f"  {name:6s} {len(idx):5d} sentences, {len(labels)} labels: {', '.join(labels)}")
     np.savez_compressed(args.out, **out)

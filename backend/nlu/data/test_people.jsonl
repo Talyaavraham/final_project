@@ -1,0 +1,9 @@
+{"text": "תחפש איש שגונב תיק", "kind": "snatch", "object": "bag", "hands": 0, "author": "מאיה"}
+{"text": "משהו מתקרב עם סכין לגב של משהו אחר", "kind": "hold", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "משהו רץ עם אקדח בידיים", "kind": "hold", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "אם אתה רואה אנשים חשודים - לבושים שחור או עם כיסוי פנים תעדכן", "kind": "person", "object": "", "hands": 0, "author": "טליה", "min_people": 1}
+{"text": "יש מצב לקבל התראה כשרואים אקדח?", "kind": "object", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "if you see a fire ,update me", "kind": "object", "object": "fire", "hands": 0, "author": "טליה"}
+{"text": "אם יש יותר מ10 איש במצלמה", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 11}
+{"text": "שלא יהיו יותר מ6 אנשים בלי שאני אדע", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 7}
+{"text": "תתריע ברגע שיש לפחות 3 אנשים", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 3}
