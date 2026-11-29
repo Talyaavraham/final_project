@@ -1,0 +1,14 @@
+python live/speed_bench.py   (Maya's laptop, 2026-11-29, first run; the threads column did not exist yet)
+computer: MayaL | Intel64 Family 6 Model 186 Stepping 2, GenuineIntel | Windows 10 | CPU (12 threads, torch 1)
+models: pose yolov8n-pose.pt, detectors ['yolov8n.pt', 'security.pt=fire+smoke', 'security_v3.pt=gun+knife'], imgsz 640
+video: Shoplifting001_x264.mp4, 60 frames resized to 640x480 (after 5 warm-up)
+
+what runs                                   ms/frame  p90 ms    fps
+pose only (hands up, people count)                47      52   21.4
+pose + COCO (phone, bottle)                       85      94   11.7
+pose + COCO + security_v3 (knife / gun)          190     201    5.3
+pose + COCO + security.pt (fire)                 151     162    6.6
+everything (several rules)                       294     311    3.4
+
+Note: PyTorch ran with ONE CPU thread out of 12 ("torch 1"). live_engine.THREADS / LIVE_THREADS and
+speed_bench.py --threads were added after this run to measure whether more threads help.

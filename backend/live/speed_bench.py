@@ -75,6 +75,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--video", default=None)
     ap.add_argument("--frames", type=int, default=60)
+    ap.add_argument("--threads", default="", help='CPU threads to try, e.g. "1,4,8,12" (default: as the library sets)')
     args = ap.parse_args()
     video = args.video or next(iter(sorted(glob.glob(os.path.join(BACKEND, "videos", "*.mp4")))), None)
     if not video:
@@ -90,7 +91,13 @@ def main():
              "",
              f"{'what runs':42s} {'ms/frame':>9s} {'p90 ms':>7s} {'fps':>6s}"]
     print("\n".join(lines), flush=True)
-    for name, wanted in ROWS:
+    thread_list = [int(t) for t in args.threads.split(",") if t.strip()] or [0]
+    for threads in thread_list:
+      live_engine.THREADS = threads
+      if len(thread_list) > 1 or threads:
+          lines.append(f"--- {threads} CPU threads" if threads else "--- threads as the library sets them")
+          print(lines[-1], flush=True)
+      for name, wanted in ROWS:
         times = []
         for k, jpg in enumerate(jpegs):
             t0 = time.perf_counter()
@@ -101,7 +108,8 @@ def main():
                 times.append((time.perf_counter() - t0) * 1000)
         ms = statistics.mean(times)
         p90 = sorted(times)[int(0.9 * (len(times) - 1))]
-        line = f"{name:42s} {ms:9.0f} {p90:7.0f} {1000 / ms:6.1f}"
+        import torch
+        line = f"{name:42s} {ms:9.0f} {p90:7.0f} {1000 / ms:6.1f}   (torch threads {torch.get_num_threads()})"
         lines.append(line)
         print(line, flush=True)
         eng.start_stream()                         # new track ids between rows
