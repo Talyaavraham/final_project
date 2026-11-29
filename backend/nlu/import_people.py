@@ -51,7 +51,9 @@ KIND = {"רואים חפץ": "object", "מחזיק חפץ": "hold", "מרים ח
         "משהו אחר (המערכת לא יודעת)": "none",
         # 2026-11-29: two kinds of rule added after the first sentences were labelled (alert_rules run / approach)
         "רץ": "run", "מתקרב לאדם אחר": "approach",
-        "רץ (עם חפץ או בלי)": "run", "מתקרב לאדם אחר (עם חפץ או בלי)": "approach"}
+        "רץ (עם חפץ או בלי)": "run", "מתקרב לאדם אחר (עם חפץ או בלי)": "approach",
+        "רץ עם חפץ": "run", "רץ בלי חפץ": "run",
+        "מתקרב לאדם אחר עם חפץ": "approach", "מתקרב לאדם אחר בלי חפץ": "approach"}
 OBJECT = {"סכין": "knife", "אקדח": "gun", "נשק": "gun", "תיק": "bag", "טלפון": "cell phone", "בקבוק": "bottle",
           "מספריים": "scissors", "מחבט": "baseball bat", "כוס": "cup", "מחשב נייד": "laptop",
           "מטרייה": "umbrella", "ספר": "book", "אש": "fire", "עשן": "smoke", "אש / עשן": "fire_or_smoke",
