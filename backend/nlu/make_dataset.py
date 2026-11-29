@@ -219,6 +219,15 @@ def build(seed=0, per_kind=900):
             pool = he_raise_hold(HE_SUBJ_M, HE_SUBJ_F, HE_RAISE_M, HE_RAISE_F, HE_HOLD_M, HE_HOLD_F, HE_OBJ)
             wraps = HE_WRAP
         n = per_kind // 3 if test else per_kind
+        if not test:
+            # 2026-11-29: two phrasings the new Sheet sentences (rows 49-62) got wrong, blind:
+            # possession "יש לו סכין ביד" is holding it, and "מרים יד עם טלפון" is raising the phone, not an empty hand
+            for cls, words in HE_OBJ.items():
+                for w in words:
+                    for subj_, raise_ in ((HE_SUBJ_M, HE_RAISE_M[:2]), (HE_SUBJ_F, HE_RAISE_F[:2])):
+                        s_ = rnd.choice(subj_)
+                        pool.append(("hold", cls, f"יש ל{s_} {w} ביד"))
+                        pool.append(("raise_object", cls, f"{s_} {rnd.choice(raise_)} יד עם {w}"))
         for kind, cls, body in rnd.sample(pool, min(len(pool), 2 * n)):
             add(split, "he", kind, cls, body, wraps=wraps)
         # -------- English raise / hold

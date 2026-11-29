@@ -1,0 +1,34 @@
+{"text": "תחפשי חטיפה של ילד", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
+{"text": "תחפשי אם יש מישהו שגונב או לוקח טלפון של מישהו אחר", "kind": "snatch", "object": "cell phone", "hands": 0, "author": "טליה"}
+{"text": "תחפשי אישה שגונבת תיק", "kind": "snatch", "object": "bag", "hands": 0, "author": "מאיה"}
+{"text": "מישהי מתקרבת עם סכין לגב של מישהי אחרת", "kind": "hold", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהי רצה עם אקדח בידיים", "kind": "hold", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "תחפשי אש", "kind": "object", "object": "fire", "hands": 0, "author": "טליה"}
+{"text": "אם את רואה אנשים חשודים - לבושים שחור או עם כיסוי פנים תעדכני", "kind": "person", "object": "", "hands": 0, "author": "טליה", "min_people": 1}
+{"text": "מישהי לוקחת חבילה מהדלת", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
+{"text": "אם רואים אקדח איפשהו תודיעי לי", "kind": "object", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "תבדקי אם רואים סכין גם אם היא לא ביד של אף אחת", "kind": "object", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "אם מישהי עומדת עם מחבט ביד אני רוצה התראה", "kind": "hold", "object": "baseball bat", "hands": 0, "author": "מאיה"}
+{"text": "תתריעי אם יש יותר מ 3 אנשים בחדר", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 4}
+{"text": "אם יש מעל חמישה אנשים תודיעי לי", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 6}
+{"text": "תודיעי לי אם יש 4 אנשים ומעלה", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 4}
+{"text": "תתריעי ברגע שיש לפחות 3 אנשים", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 3}
+{"text": "אם נכנסים אנשים ויש כבר מעל 4 בחדר תעדכני אותי", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 5}
+{"text": "תני לי התראה אם יש תשעה אנשים או יותר", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 9}
+{"text": "תגידי לי אם מישהי חוטפת תיק או חפץ ממישהי אחרת", "kind": "snatch", "object": "bag", "hands": 0, "author": "טליה"}
+{"text": "תחפש חטיפה של ילדה", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
+{"text": "תחפש אם יש מישהי שגונבת או לוקחת טלפון של מישהי אחרת", "kind": "snatch", "object": "cell phone", "hands": 0, "author": "טליה"}
+{"text": "יש סכין על השולחן", "kind": "object", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "יש למישהו סכין ביד", "kind": "hold", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "יש למישהי סכין ביד", "kind": "hold", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהו מניף סכין", "kind": "raise_object", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהי מניפה סכין", "kind": "raise_object", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהו חוטף סכין מאדם אחר", "kind": "snatch", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהי חוטפת סכין מאישה אחרת", "kind": "snatch", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהו מרים יד ריקה", "kind": "hands_up", "object": "", "hands": 1, "author": "מאיה"}
+{"text": "מישהי מרימה יד ריקה", "kind": "hands_up", "object": "", "hands": 1, "author": "מאיה"}
+{"text": "מישהו מרים יד עם טלפון", "kind": "raise_object", "object": "cell phone", "hands": 0, "author": "מאיה"}
+{"text": "מישהי מרימה יד עם טלפון", "kind": "raise_object", "object": "cell phone", "hands": 0, "author": "מאיה"}
+{"text": "רואים אש בחדר", "kind": "object", "object": "fire", "hands": 0, "author": "מאיה"}
+{"text": "מישהו מדליק אש בחדר", "kind": "ignite", "object": "", "hands": 0, "author": "מאיה"}
+{"text": "מישהי מדליקה אש בחדר", "kind": "ignite", "object": "", "hands": 0, "author": "מאיה"}
