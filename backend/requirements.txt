@@ -12,7 +12,8 @@ httpx                # evaluate.py
 # optional — semantic search (CLIP) and entity merging; ~600 MB download on first use
 torch
 transformers
-# our own language model for alert requests (nlu/): training + the hashing model
+# our own language model for alert requests (nlu/): training + the hashing model.
+# The e5 sentence encoder (meaning) uses torch + transformers from above; download it once: python nlu/features.py e5
 scikit-learn
 # tests
 pytest

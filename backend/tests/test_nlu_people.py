@@ -95,3 +95,16 @@ def test_the_model_does_not_invent_an_object():
         out = ar.parse(text)
         assert out["rule"] is None, text                        # was: "holds a bag" / "holds a bat"
     assert ar.parse("תחפש נשקים")["rule"]["object"] == "gun"
+
+
+def test_no_model_learns_the_kinds_the_keywords_decide():
+    """run / approach are keyword-only: if a model file knew them and the e5 file did not, the server would
+    silently drop the e5 model (nlu/model.py checks that both know the same kinds)."""
+    import numpy as np
+    from nlu import train
+    assert train.KEYWORDS_ONLY == ar.OPTIONAL_OBJECT
+    for name in ("model.npz", "model_e5.npz"):
+        path = os.path.join(os.path.dirname(__file__), "..", "nlu", name)
+        if os.path.isfile(path):
+            kinds = {str(k) for k in np.load(path)["kind_labels"]}
+            assert not kinds & ar.OPTIONAL_OBJECT, name

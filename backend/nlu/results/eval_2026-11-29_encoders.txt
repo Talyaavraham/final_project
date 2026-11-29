@@ -1,0 +1,93 @@
+Which pretrained sentence encoder should read alert requests?  —  2026-11-29
+python nlu/compare_encoders.py   (the first six encoders; bekko and sambert with the same code from a scratch script)
+
+Why: the letters model ("hash") knows letters, not meaning. On template sentences with verbs it never saw
+("שודד", "brandishes") it is right half the time. A pretrained multilingual encoder already knows that
+"מגביה" is close to "מרים".
+
+What was compared: seven encoders from Hugging Face (weights in safetensors only, all run locally on the CPU,
+nothing is sent anywhere). On each one the same three logistic-regression heads as nlu/train.py (C=10) were
+trained on the same 16,064 sentences. "hash+X" = the letter features and the encoder's vector in one vector.
+"exact" = the whole rule right (kind + object + hands + number of people), as nlu/evaluate.py.
+
+--- 1. All test sentences, the thresholds as they were (0.6 / 0.8). "model" = the model alone,
+       "comb." = with the keyword parser (alert_rules.understand)
+                              templates (1776)   handwritten (68)   people (9)    batch2 (34)
+encoder          size  ms     model   comb.      model  comb.       model comb.   model comb.
+keywords only      -    -        -     779          -     53           -    9        -    32
+hash             0.5MB  <1     888     946         58     58           8    9       32    34      <- was in use
+minilm           471MB  24    1020     993         59     62           8    9       27    28
+hash+minilm                   1238    1094         64     62           9    9       32    32
+e5-small         471MB  24    1049     892         60     59           8    9       31    31
+hash+e5-small                 1017     969         60     60           8    9       34    34
+bekko-25m        493MB  31    1017     943         62     62           8    9       32    32
+hash+bekko-25m                1102     937         63     64           9    9       32    32
+sambert (Hebrew) 737MB  27     986     952         59     59           8    8       29    32
+hash+sambert                  1091     976         60     59           8    9       31    34
+labse           1884MB  29    1202    1126         58     60           8    9       30    32
+hash+labse                    1275    1145         62     62           9    9       31    34
+mpnet           1112MB  35    1148    1051         60     61           8    9       30    32
+hash+mpnet                    1346    1148         64     64           8    9       32    32
+e5-base ("e5")  1112MB  24    1357    1118         62     61           8    9       29    33      <- chosen
+hash+e5-base                  1180    1031         62     61           9    9       34    34
+size = the download; ms = one sentence on this laptop's CPU (4 threads). Repos: paraphrase-multilingual-MiniLM-L12-v2,
+intfloat/multilingual-e5-small, hotchpotch/bekko-embedding-v1-a25m, MPA/sambert, sentence-transformers/LaBSE,
+paraphrase-multilingual-mpnet-base-v2, intfloat/multilingual-e5-base.
+=> Every encoder that knows meaning beats the letters on unseen words. With a good model, adding the keywords
+   the old way makes it WORSE (e5: 1357 -> 1118): the keywords overrule the model unless it is 0.8 sure.
+
+--- 2. Choosing fairly: one half to choose on, the other half to report
+Every test sentence was put in "dev" (954) or "report" (933) by a hash of its text, before anything was chosen.
+Per encoder, the pair of thresholds (sure / override) with the most exact rules on dev; then the report half.
+                    model alone        + keywords, best thresholds on dev
+encoder             dev   report       thresholds    dev    report
+hash                510    476         0.5 / 0.7     568     522      (as it was, 0.6 / 0.8:  540 dev, 507 report)
+minilm              565    549         0.4 / 0.4     574     551
+hash+minilm         677    666         0.3 / 0.4     673     654
+e5-small            578    570         0.4 / 0.4     585     567
+hash+e5-small       581    538         0.4 / 0.5     589     539
+bekko-25m           559    560         0.3 / 0.4     560     562
+hash+bekko-25m      620    586         0.3 / 0.4     619     579
+sambert             565    517         0.4 / 0.4     596     539
+hash+sambert        623    567         0.4 / 0.4     632     573
+labse               660    638         0.4 / 0.4     675     648
+hash+labse          705    672         0.4 / 0.4     711     669
+mpnet               634    612         0.4 / 0.4     638     616
+hash+mpnet          738    712         0.4 / 0.4     737     705
+e5-base             743    713         0.4 / 0.4     747     713      <- the most on dev: chosen
+hash+e5-base        655    630         0.3 / 0.4     660     623
+=> e5-base with thresholds 0.4 / 0.4. On the half that was not used to choose: 713 of 933 (76.4%),
+   against 507 of 933 (54.3%) for what the server ran before (hash + keywords, 0.6 / 0.8).
+   hash+mpnet is as good (705-712); e5 alone is simpler. hash+minilm (654-666) is the choice if 1.1 GB is too much.
+
+--- 3. The model that is in the repo (nlu/model_e5.npz, python nlu/train.py --encoder e5) with the server's rules
+Two guards were added after looking at what the new model got wrong, both checked on the dev half first
+(729 -> 730 of 954, no template sentence lost):
+  * a snatch that only the model saw needs an object the model is sure of. Without it "תחפשי חטיפה של ילד"
+    (a kidnapping) and "אם מישהו גונב מהמדף" became "someone snatches a bag".
+  * the model is sure of an object from 0.6, not 0.4 ("someone holds a hammer" was "a knife" at 0.56).
+And one rule kept from 0.4.0: when the keywords have a rule and the sentence has words no rule sees
+("שני אנשים הולכים מכות"), the model's "nothing here" does not cancel it; the user is asked first.
+
+python nlu/evaluate.py                       before (hash, 0.6/0.8)     now (e5, 0.4/0.4/0.6)
+report half, all four files (933)            507  (54.3%)               709  (76.0%)
+test_templates.jsonl     (1776)              53.4%                      75.1%
+test_handwritten.jsonl   (68)                58                         64
+test_people.jsonl        (9)                 9                          9
+test_people_batch2.jsonl (34)                34                         33
+
+How to read it:
+- The gain is in sentences with words the system never saw: 54% -> 76% on the half that chose nothing.
+- The sentences people wrote did NOT get better: 43 of 43 before, 42 of 43 now. Both numbers are not blind:
+  the keywords and the templates were fixed for exactly these sentences earlier today. The one miss now:
+  "מישהי חוטפת סכין מאישה אחרת" becomes "raises a knife" (the model, 0.45, overrules the keywords' snatch).
+  Whether e5 is better on what real people write needs new sentences in the Sheet that nobody has looked at.
+- 1,844 of the 1,887 sentences that chose and reported are template or Claude-written sentences (43 are
+  people's), so the thresholds fit them more than they fit people.
+- Two trainings of the same heads differ by about 1% (713 here, 709 for the file in the repo): the sentence
+  vectors differ in the 7th digit between runs and the logistic regression stops at a slightly different point.
+- The encoder was chosen out of 15 rows on dev; the report half was only read after. The two guards of
+  part 3 were written after seeing errors in both halves, so 709 is not as clean as 713.
+- hash would gain from 0.5 / 0.7 too (507 -> 522 on the report half). Not changed: it is now only the fallback.
+- Cost: 1.1 GB download once, about as much memory (the weights; not measured), 3-5 s to load, about 25 ms per sentence (once per rule
+  the user types, not per frame).

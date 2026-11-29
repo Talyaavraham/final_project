@@ -342,6 +342,19 @@ def parse_rules(text: str, classes=None) -> Optional[dict]:
 # object is used only if it is sure of it (MODEL_SURE again), otherwise the sentence is not understood.
 MODEL_SURE = 0.6
 MODEL_OVERRIDE = 0.8
+# A sentence encoder that knows meaning (nlu "e5", 2026-11-29) is right more often than the keywords, and its
+# probabilities are spread over more kinds, so it decides from 0.4. Chosen on one half of the test sentences
+# and reported on the other half (nlu/results/eval_2026-11-29_encoders.txt).
+SENTENCE_SURE = SENTENCE_OVERRIDE = 0.4
+SENTENCE_OBJECT = 0.6            # how sure it must be of an object the keywords did not find
+SNATCH_NEEDS_OBJECT = True       # a snatch only the model saw is a rule only with an object it is sure of
+
+
+def thresholds(encoder):
+    """(sure, override, sure of the object) for a model with this encoder."""
+    if encoder in (None, "hash"):
+        return MODEL_SURE, MODEL_OVERRIDE, MODEL_SURE
+    return SENTENCE_SURE, SENTENCE_OVERRIDE, SENTENCE_OBJECT
 
 
 def rule_objects(rule):
@@ -386,14 +399,24 @@ def _understand(text, classes=None):
     if m is None:
         return {**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None}
     p = m.predict(text)
-    mk = {"kind": p["kind"], "object": p["object"] if p["kind"] in NEEDS_OBJECT and p["object_p"] >= MODEL_SURE else "",
+    encoder = getattr(m, "encoder_name", None)
+    sure, override, sure_obj = thresholds(encoder)
+    mk = {"kind": p["kind"], "object": p["object"] if p["kind"] in NEEDS_OBJECT and p["object_p"] >= sure_obj else "",
           "hands": p["hands"] if p["kind"] == "hands_up" else 0}
     conf = round(p["kind_p"], 2)
     if k is None:
-        if p["kind_p"] >= MODEL_SURE:
+        if mk["kind"] == "snatch" and not mk["object"] and SNATCH_NEEDS_OBJECT and encoder not in (None, "hash"):
+            # "חטיפה של ילד", "גונב מהמדף": without this, a snatch with no object becomes "snatches a bag"
+            return {"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf,
+                    "missing": "object"}
+        if p["kind_p"] >= sure:
             return {**mk, "source": "model", "confidence": conf}
         return {"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf}
-    if k["kind"] == mk["kind"] or p["kind_p"] >= MODEL_OVERRIDE:
+    if mk["kind"] == "none" and k["kind"] != "none" and partial_words(text):
+        # "שני אנשים הולכים מכות": the keywords have a rule for part of it and the rest is something no rule
+        # sees. The model's "nothing here" does not cancel it: parse() names what is left out and asks first.
+        return {**k, "source": "rules", "confidence": conf}
+    if k["kind"] == mk["kind"] or p["kind_p"] >= override:
         kind = mk["kind"]
         obj = (k["object"] or mk["object"]) if kind in NEEDS_OBJECT else ""
         hands = mk["hands"] if kind == "hands_up" else 0

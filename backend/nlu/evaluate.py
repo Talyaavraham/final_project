@@ -80,10 +80,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--errors", action="store_true")
     ap.add_argument("--model", default=None)
-    ap.add_argument("--files", nargs="*", default=["test_templates.jsonl", "test_handwritten.jsonl", "test_people.jsonl"],
+    ap.add_argument("--files", nargs="*", default=["test_templates.jsonl", "test_handwritten.jsonl", "test_people.jsonl",
+                                                    "test_people_batch2.jsonl"],
                     help="files of nlu/data to score")
     args = ap.parse_args()
-    model = load(args.model) if args.model else load()
+    model = load(os.path.abspath(args.model)) if args.model else load()
+    alert_rules._nlu = lambda: model            # "combined" uses the model that is being scored
+    if model is not None:
+        print(f"model: {os.path.basename(model.path)}, encoder {model.encoder_name}, "
+              f"thresholds {alert_rules.thresholds(model.encoder_name)}")
     if model is None:
         print("no trained model (nlu/model.npz): run  python nlu/train.py  first. Showing the keyword baseline only.")
     print(f"{'test set':24s} {'parser':8s} {'n':>4s} {'kind':>7s} {'object':>7s} {'hands':>7s} {'people':>7s} {'exact':>7s}")
