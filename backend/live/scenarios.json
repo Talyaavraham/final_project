@@ -1,151 +1,211 @@
 {
-  "_doc": "Which alert methods eval_alerts.py compares for each scenario of the ground truth. A method is an alert rule (alert_rules kinds) + the detector confidence. Add methods here to compare new ideas; the scenario names match the ground truth (eval/ground_truth_uca.json and live/data/labels.json). 'target': the detector classes the scenario depends on (live/diagnose.py). Compare like with like: 'ignites (fire)' against 'fire seen', 'ignites (fire/smoke)' against 'fire or smoke seen'.",
-  "knife": {
-    "name": "החזקת סכין",
-    "methods": {
-      "object only": {
-        "kind": "object",
-        "object": "knife"
-      },
-      "holds knife": {
-        "kind": "hold",
-        "object": "knife"
-      },
-      "raises knife": {
-        "kind": "raise_object",
-        "object": "knife"
-      }
-    },
-    "target": [
-      "knife"
-    ]
+ "_doc": "Which alert methods eval_alerts.py compares for each scenario of the ground truth. A method is an alert rule (alert_rules kinds) + the detector confidence. Add methods here to compare new ideas; the scenario names match the ground truth (eval/ground_truth_uca.json and live/data/labels.json). 'target': the detector classes the scenario depends on (live/diagnose.py). Compare like with like: 'ignites (fire)' against 'fire seen', 'ignites (fire/smoke)' against 'fire or smoke seen'.",
+ "knife": {
+  "name": "החזקת סכין",
+  "methods": {
+   "object only": {
+    "kind": "object",
+    "object": "knife"
+   },
+   "holds knife": {
+    "kind": "hold",
+    "object": "knife"
+   },
+   "raises knife": {
+    "kind": "raise_object",
+    "object": "knife"
+   }
   },
-  "knife_raise": {
-    "name": "הרמת סכין",
-    "methods": {
-      "object only": {
-        "kind": "object",
-        "object": "knife"
-      },
-      "holds knife": {
-        "kind": "hold",
-        "object": "knife"
-      },
-      "raises knife": {
-        "kind": "raise_object",
-        "object": "knife"
-      }
-    },
-    "target": [
-      "knife"
-    ]
+  "target": [
+   "knife"
+  ]
+ },
+ "knife_raise": {
+  "name": "הרמת סכין",
+  "methods": {
+   "object only": {
+    "kind": "object",
+    "object": "knife"
+   },
+   "holds knife": {
+    "kind": "hold",
+    "object": "knife"
+   },
+   "raises knife": {
+    "kind": "raise_object",
+    "object": "knife"
+   }
   },
-  "weapon": {
-    "name": "נשק",
-    "methods": {
-      "object only": {
-        "kind": "object",
-        "object": "gun"
-      },
-      "holds gun": {
-        "kind": "hold",
-        "object": "gun"
-      },
-      "raises gun": {
-        "kind": "raise_object",
-        "object": "gun"
-      }
-    },
-    "target": [
-      "gun"
-    ]
+  "target": [
+   "knife"
+  ]
+ },
+ "weapon": {
+  "name": "נשק",
+  "methods": {
+   "object only": {
+    "kind": "object",
+    "object": "gun"
+   },
+   "holds gun": {
+    "kind": "hold",
+    "object": "gun"
+   },
+   "raises gun": {
+    "kind": "raise_object",
+    "object": "gun"
+   }
   },
-  "fire": {
-    "name": "אש",
-    "methods": {
-      "fire seen": {
-        "kind": "object",
-        "object": "fire"
-      },
-      "smoke seen": {
-        "kind": "object",
-        "object": "smoke"
-      },
-      "fire or smoke seen": {
-        "kind": "object",
-        "object": "fire_or_smoke"
-      },
-      "ignites (fire)": {
-        "kind": "ignite",
-        "object": "fire"
-      },
-      "ignites (fire/smoke)": {
-        "kind": "ignite",
-        "object": "fire_or_smoke"
-      }
-    },
-    "target": [
-      "fire",
-      "smoke"
-    ]
+  "target": [
+   "gun"
+  ]
+ },
+ "fire": {
+  "name": "אש",
+  "methods": {
+   "fire seen": {
+    "kind": "object",
+    "object": "fire"
+   },
+   "smoke seen": {
+    "kind": "object",
+    "object": "smoke"
+   },
+   "fire or smoke seen": {
+    "kind": "object",
+    "object": "fire_or_smoke"
+   },
+   "ignites (fire)": {
+    "kind": "ignite",
+    "object": "fire"
+   },
+   "ignites (fire/smoke)": {
+    "kind": "ignite",
+    "object": "fire_or_smoke"
+   }
   },
-  "arson": {
-    "name": "הצתה",
-    "methods": {
-      "fire seen": {
-        "kind": "object",
-        "object": "fire"
-      },
-      "smoke seen": {
-        "kind": "object",
-        "object": "smoke"
-      },
-      "fire or smoke seen": {
-        "kind": "object",
-        "object": "fire_or_smoke"
-      },
-      "ignites (fire)": {
-        "kind": "ignite",
-        "object": "fire"
-      },
-      "ignites (fire/smoke)": {
-        "kind": "ignite",
-        "object": "fire_or_smoke"
-      }
-    },
-    "target": [
-      "fire",
-      "smoke"
-    ]
+  "target": [
+   "fire",
+   "smoke"
+  ]
+ },
+ "arson": {
+  "name": "הצתה",
+  "methods": {
+   "fire seen": {
+    "kind": "object",
+    "object": "fire"
+   },
+   "smoke seen": {
+    "kind": "object",
+    "object": "smoke"
+   },
+   "fire or smoke seen": {
+    "kind": "object",
+    "object": "fire_or_smoke"
+   },
+   "ignites (fire)": {
+    "kind": "ignite",
+    "object": "fire"
+   },
+   "ignites (fire/smoke)": {
+    "kind": "ignite",
+    "object": "fire_or_smoke"
+   }
   },
-  "snatch": {
-    "name": "חטיפת תיק",
-    "methods": {
-      "holds a bag": {
-        "kind": "hold",
-        "object": "bag"
-      },
-      "snatches a bag": {
-        "kind": "snatch",
-        "object": "bag"
-      }
-    },
-    "target": [
-      "bag"
-    ]
+  "target": [
+   "fire",
+   "smoke"
+  ]
+ },
+ "snatch": {
+  "name": "חטיפת תיק",
+  "methods": {
+   "holds a bag": {
+    "kind": "hold",
+    "object": "bag"
+   },
+   "snatches a bag": {
+    "kind": "snatch",
+    "object": "bag"
+   }
   },
-  "hands_up": {
-    "name": "ידיים למעלה",
-    "methods": {
-      "one hand": {
-        "kind": "hands_up",
-        "hands": 1
-      },
-      "both hands": {
-        "kind": "hands_up",
-        "hands": 2
-      }
-    },
-    "target": []
-  }
+  "target": [
+   "bag"
+  ]
+ },
+ "hands_up": {
+  "name": "ידיים למעלה",
+  "methods": {
+   "one hand": {
+    "kind": "hands_up",
+    "hands": 1
+   },
+   "both hands": {
+    "kind": "hands_up",
+    "hands": 2
+   }
+  },
+  "target": []
+ },
+ "run": {
+  "name": "ריצה",
+  "methods": {
+   "runs": {
+    "kind": "run",
+    "object": ""
+   }
+  },
+  "target": []
+ },
+ "run_gun": {
+  "name": "ריצה עם אקדח",
+  "methods": {
+   "gun seen": {
+    "kind": "object",
+    "object": "gun"
+   },
+   "holds gun": {
+    "kind": "hold",
+    "object": "gun"
+   },
+   "runs with gun": {
+    "kind": "run",
+    "object": "gun"
+   }
+  },
+  "target": [
+   "gun"
+  ]
+ },
+ "approach": {
+  "name": "התקרבות לאדם אחר",
+  "methods": {
+   "comes up to someone": {
+    "kind": "approach",
+    "object": ""
+   }
+  },
+  "target": []
+ },
+ "approach_knife": {
+  "name": "התקרבות לאדם עם סכין",
+  "methods": {
+   "knife seen": {
+    "kind": "object",
+    "object": "knife"
+   },
+   "holds knife": {
+    "kind": "hold",
+    "object": "knife"
+   },
+   "comes up with knife": {
+    "kind": "approach",
+    "object": "knife"
+   }
+  },
+  "target": [
+   "knife"
+  ]
+ }
 }
