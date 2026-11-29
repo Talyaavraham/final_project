@@ -1,0 +1,16 @@
+{"text": "תחפש אש", "kind": "object", "object": "fire", "hands": 0, "author": "טליה"}
+{"text": "מישהו לוקח חבילה מהדלת", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
+{"text": "אם רואים אקדח איפשהו תודיע לי", "kind": "object", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "תבדוק אם רואים סכין גם אם היא לא ביד של אף אחד", "kind": "object", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "אם מישהו עומד עם מחבט ביד אני רוצה התראה", "kind": "hold", "object": "baseball bat", "hands": 0, "author": "מאיה"}
+{"text": "Notify me if someone is holding a gun", "kind": "hold", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "תתריע אם יש יותר מ 3 אנשים בחדר", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 4}
+{"text": "אם יש מעל חמישה אנשים תודיע לי", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 6}
+{"text": "אני רוצה לדעת כשיש יותר משני אנשים בפריים", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 3}
+{"text": "תודיע לי אם יש 4 אנשים ומעלה", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 4}
+{"text": "Alert me if there are more than 8 people", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 9}
+{"text": "אם נכנסים אנשים ויש כבר מעל 4 בחדר תעדכן אותי", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 5}
+{"text": "תן לי התראה אם יש תשעה אנשים או יותר", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 9}
+{"text": "תגיד לי אם מישהו חוטף תיק או חפץ ממישהו אחר", "kind": "snatch", "object": "bag", "hands": 0, "author": "טליה"}
+{"text": "Let me know if someone grabs a bag and runs", "kind": "snatch", "object": "bag", "hands": 0, "author": "טליה"}
+{"text": "Let me know as soon as you see smoke", "kind": "object", "object": "smoke", "hands": 0, "author": "טליה"}

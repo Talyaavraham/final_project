@@ -71,8 +71,8 @@ DEFAULT_CLASSES = sorted({RENAME.get(c, c) for c in COCO + SECURITY})
 # words -> detector class, for the keyword parser
 OBJECT_WORDS = {
     "knife": ["knife", "knives", "blade", "סכין", "סכינים", "סכינה"],
-    "gun": ["gun", "guns", "pistol", "handgun", "rifle", "weapon", "firearm",
-            "אקדח", "אקדחים", "רובה", "נשק", "כלי נשק"],
+    "gun": ["gun", "guns", "pistol", "handgun", "rifle", "weapon", "weapons", "firearm",
+            "אקדח", "אקדחים", "רובה", "נשק", "נשקים", "כלי נשק"],
     "fire": ["fire", "flames", "flame", "אש", "שריפה", "שרפה", "להבה", "להבות"],
     "smoke": ["smoke", "עשן"],
     "cell phone": ["phone", "cellphone", "mobile", "smartphone", "טלפון", "פלאפון", "נייד", "סמארטפון"],
@@ -100,7 +100,14 @@ UP_WORDS = ["up", "למעלה", "מעל"]
 PEOPLE_WORDS = ["person", "people", "persons", "someone", "somebody", "anyone", "man", "woman",
                 "אדם", "אנשים", "מישהו", "מישהי", "איש", "אישה", "בנאדם"]
 PRESENCE_WORDS = ["enter", "enters", "entering", "appears", "appear", "there", "comes", "arrives", "shows",
-                  "נכנס", "נכנסת", "נכנסים", "מופיע", "מופיעה", "מופיעים", "יש", "בחדר", "בפריים", "מגיע", "מגיעה"]
+                  "see", "sees",
+                  "נכנס", "נכנסת", "נכנסים", "מופיע", "מופיעה", "מופיעים", "יש", "בחדר", "בפריים", "מגיע", "מגיעה",
+                  "רואה", "רואים"]
+# who holds: a person word, a hand, or "משהו" (how people often type "מישהו": "משהו רץ עם אקדח")
+HOLDER_WORDS = PEOPLE_WORDS + ["hand", "hands", "יד", "ביד", "ידיים", "ידים", "משהו"]
+# a weapon in someone's hand is the alert, whatever else they are doing: "runs with a gun" is not
+# refused because running cannot be seen, it becomes "holds a gun"
+WEAPONS = {"knife", "gun", "baseball bat", "scissors"}
 # actions the live system cannot see yet: better "not understood" than a wrong rule
 UNSUPPORTED_WORDS = ["fall", "falls", "falling", "fell", "fight", "fights", "fighting", "hit", "hits",
                      "punch", "punches", "kick", "kicks", "scream", "screams", "run", "runs", "running",
@@ -122,7 +129,9 @@ HE_NAMES = {"knife": "סכין", "gun": "נשק", "fire": "אש", "smoke": "עש
             "dog": "כלב", "cat": "חתול"}
 EN_NAMES = {"cell phone": "phone", "baseball bat": "bat"}
 HEB_NUM = {"אחד": 1, "אחת": 1, "שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2, "שלושה": 3, "שלוש": 3,
-           "ארבעה": 4, "ארבע": 4, "חמישה": 5, "חמש": 5, "two": 2, "three": 3, "four": 4, "five": 5}
+           "ארבעה": 4, "ארבע": 4, "חמישה": 5, "חמש": 5, "שישה": 6, "שש": 6, "שבעה": 7, "שבע": 7,
+           "שמונה": 8, "תשעה": 9, "תשע": 9, "עשרה": 10, "עשר": 10,
+           "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 HE_PREFIX = set("והשבלמכ")
 
 
@@ -172,13 +181,23 @@ def parse_duration(text: str) -> Optional[float]:
     return d
 
 
+MORE_THAN = r"(?:\bmore than\b|\bover\b|\babove\b|יותר מ|מעל(?![֐-׿]))"     # not "ומעלה"
+AT_LEAST = r"(?:\bat least\b|\bor more\b|\band above\b|\band up\b|לפחות|או יותר|ומעלה|ויותר)"
+TIME_UNIT = r"(?:seconds?|secs?|sec\b|s\b|minutes?|שניות|שניה|שנייה|דקות|דקה)"
+
+
 def parse_people(text: str) -> Optional[int]:
+    """the number of people a rule alerts from: "more than 3 people" -> 4,
+    "at least 3" / "3 or more" / "3 אנשים ומעלה" -> 3. None = no number."""
     t = text.lower()
     n = _number_before(t, r"people|persons|אנשים|איש|בני אדם")
     if n is None:
+        # "יש כבר מעל 4 בחדר": the number right after "more than", the people named elsewhere
+        m = re.search(MORE_THAN + r"\s*-?\s*(\d+|" + "|".join(HEB_NUM) + r")(?![\w֐-׿])(?!\s*" + TIME_UNIT + ")", t)
+        if m and _any(tokenize(t), PEOPLE_WORDS):
+            return int(HEB_NUM.get(m.group(1)) or m.group(1)) + 1
         return None
-    more = re.search(r"(more than|over|at least|יותר מ|מעל|לפחות)", t)
-    if more and "at least" not in more.group(1) and "לפחות" not in more.group(1):
+    if re.search(MORE_THAN, t) and not re.search(AT_LEAST, t):
         return int(n) + 1
     return int(n)
 
@@ -269,13 +288,14 @@ def parse_rules(text: str, classes=None) -> Optional[dict]:
         return make_rule(text, "ignite", "", duration=duration, source="rules")
     if (obj and obj not in ("fire", "smoke")) and (_any(tokens, SNATCH_WORDS) or any(f" {w} " in low for w in SNATCH_WORDS if " " in w)):
         return make_rule(text, "snatch", obj, duration=duration, source="rules")
-    if _any(tokens, UNSUPPORTED_WORDS + SNATCH_WORDS):
+    held = bool(obj) and holding and _any(tokens, HOLDER_WORDS)
+    if _any(tokens, UNSUPPORTED_WORDS + SNATCH_WORDS) and not (obj in WEAPONS and (held or raising)):
         return None
     if hands and (raising or up) and not obj:
         kind = "hands_up"
     elif obj and raising:
         kind = "raise_object"
-    elif obj and holding and _any(tokens, PEOPLE_WORDS + ["hand", "hands", "יד", "ביד"]):
+    elif held:
         kind = "hold"
     elif obj:
         kind = "object"
@@ -296,6 +316,9 @@ def parse_rules(text: str, classes=None) -> Optional[dict]:
 #   * keywords found nothing        -> the model, only if it is sure (MODEL_SURE)
 #   * they disagree                 -> the model if it is very sure (MODEL_OVERRIDE), else the keywords
 # The two thresholds were set by hand before looking at the test sets.
+# The object head always names one of the classes it was trained on, also for an object no detector
+# knows ("מישהו מחזיק פטיש" came out as "holds a bag"): when the keywords found no object, the model's
+# object is used only if it is sure of it (MODEL_SURE again), otherwise the sentence is not understood.
 MODEL_SURE = 0.6
 MODEL_OVERRIDE = 0.8
 
@@ -324,14 +347,23 @@ def nlu_info():
 
 
 def understand(text, classes=None):
-    """-> {"kind", "object", "hands", "source", "confidence"}; kind "none" = not understood."""
+    """-> {"kind", "object", "hands", "source", "confidence"}; kind "none" = not understood
+    ("missing": "object" = an object rule, but which object is not known)."""
+    u = _understand(text, classes)
+    if u["kind"] in NEEDS_OBJECT and u["kind"] != "snatch" and not u["object"]:      # snatch: a bag by default
+        return {"kind": "none", "object": "", "hands": 0, "source": u["source"], "confidence": u["confidence"],
+                "missing": "object"}
+    return u
+
+
+def _understand(text, classes=None):
     kw = parse_rules(text, classes)
     k = {"kind": kw["kind"], "object": kw["object"], "hands": kw.get("hands", 0)} if kw else None
     m = _nlu()
     if m is None:
         return {**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None}
     p = m.predict(text)
-    mk = {"kind": p["kind"], "object": p["object"] if p["kind"] in NEEDS_OBJECT else "",
+    mk = {"kind": p["kind"], "object": p["object"] if p["kind"] in NEEDS_OBJECT and p["object_p"] >= MODEL_SURE else "",
           "hands": p["hands"] if p["kind"] == "hands_up" else 0}
     conf = round(p["kind_p"], 2)
     if k is None:
@@ -352,6 +384,10 @@ def parse(text: str, classes=None) -> dict:
     classes = list(classes or DEFAULT_CLASSES)
     he = is_hebrew(text)
     u = understand(text, classes)
+    if u.get("missing") == "object":
+        return {"rule": None, "source": u["source"], "reason":
+                "הבנתי שמדובר בחפץ, אבל זה לא חפץ שהגלאי מכיר" if he else
+                "I understood this is about an object, but not one the detector knows"}
     if u["kind"] == "none":
         return {"rule": None, "source": u["source"], "reason":
                 "את זה אני עוד לא יודעת לזהות, או שלא הבנתי 🤔" if he else "I can't detect that yet, or I didn't understand 🤔"}

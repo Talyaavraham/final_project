@@ -1,0 +1,66 @@
+python nlu/evaluate.py  —  2026-11-29, encoder=hash
+The first sentences real people wrote: 25 from the Sheet (data/people_sheet.csv), Maya 18 and Talya 7.
+nlu/import_people.py splits them: 16 for training (data/people_train.jsonl), 9 for testing only
+(data/test_people.jsonl). The split is by a hash of the text within each kind of rule and was fixed
+before any sentence was run through the system.
+"exact" now also needs the right number of people ("more than 3 people" -> alert from 4).
+
+--- 1. before: the model of 2026-11-24 (11,581 template sentences), the rules as they were
+All 25 sentences, nothing trained or fixed for them:  18 of 25 right (72%).
+test set                 parser      n    kind  object   hands  people   exact
+test_people.jsonl        combined    9   66.7%   80.0%      —   100.0%   66.7%  (6 of 9)
+people_train.jsonl       combined   16      —       —       —       —    75.0%  (12 of 16)
+test_templates.jsonl     combined 1775   52.9%   97.4%  100.0%      —    52.7%
+test_handwritten.jsonl   combined   68   85.3%   97.2%   87.5%      —    83.8%  (57 of 68)
+The 4 wrong training sentences: three numbers of people ("4 אנשים ומעלה" alerted from 5, "מעל 4 בחדר"
+and "תשעה אנשים" were not read), and "מישהו לוקח חבילה מהדלת" became "holds a bat" (no detector knows
+a package: the right answer is to refuse).
+
+--- 2. after training, the test part still unseen (the blind result)
+What changed: the number of people is read correctly; the model is trained on 15,738 sentences: the
+templates, 4,142 template sentences in the phrasings of the training sentences
+(data/train_people_style.jsonl), and the training sentences themselves, weight 10. (The package
+sentence was not yet among them: 15 training sentences in this step.)
+test set                 parser      n    kind  object   hands  people   exact
+test_people.jsonl        keywords    9   66.7%   80.0%      —   100.0%   66.7%  (6 of 9)
+test_people.jsonl        model       9   77.8%   80.0%      —   100.0%   77.8%  (7 of 9)
+test_people.jsonl        combined    9   66.7%   80.0%      —   100.0%   66.7%  (6 of 9)
+people_train.jsonl       combined   15  100.0%  100.0%      —   100.0%  100.0%  (15 of 15)
+test_templates.jsonl     combined 1775   51.2%   98.1%  100.0%      —    51.0%
+test_handwritten.jsonl   combined   68   85.3%  100.0%   87.5%      —    83.8%  (57 of 68)
+=> training on 15 sentences taught the system those 15 and nothing about the 9 it had not seen.
+   The three it missed were of kinds the training part did not have:
+     משהו מתקרב עם סכין לגב של משהו אחר     want hold/knife   got object/knife   ("משהו" for "מישהו")
+     משהו רץ עם אקדח בידיים                  want hold/gun     got not understood  (running cannot be seen)
+     אם אתה רואה אנשים חשודים - לבושים שחור או עם כיסוי פנים תעדכן   want person   got not understood
+
+--- 3. after fixing those three (the test part is NOT blind any more: the fixes were written for it)
+What changed: a weapon in a hand is a "hold" rule whatever else the person does (alert_rules.WEAPONS);
+"משהו" counts as the holder; "רואה / see" + people is a person rule; template sentences of a weapon held
+while running / approaching were added to train_people_style.jsonl (4,453 sentences); the model's
+object is used only when it is sure of it (no more "holds a bag" for "מישהו מחזיק פטיש"); the package
+sentence joined the training part as "none". 16,050 training sentences in all.
+test set                 parser      n    kind  object   hands  people   exact
+test_templates.jsonl     keywords 1775   43.9%   98.6%   69.5%      —    43.9%
+test_templates.jsonl     model    1775   50.3%   85.3%   99.4%      —    49.8%
+test_templates.jsonl     combined 1775   54.0%   98.3%  100.0%      —    54.0%
+test_handwritten.jsonl   keywords   68   77.9%   97.2%   87.5%      —    77.9%  (53 of 68)
+test_handwritten.jsonl   model      68   86.8%   88.9%   87.5%      —    85.3%  (58 of 68)
+test_handwritten.jsonl   combined   68   86.8%  100.0%   87.5%      —    85.3%  (58 of 68)
+test_people.jsonl        keywords    9  100.0%  100.0%      —   100.0%  100.0%  (9 of 9)
+test_people.jsonl        model       9   88.9%  100.0%      —   100.0%   88.9%  (8 of 9)
+test_people.jsonl        combined    9  100.0%  100.0%      —   100.0%  100.0%  (9 of 9)
+people_train.jsonl       keywords   16   93.8%   87.5%      —   100.0%   93.8%  (15 of 16)
+people_train.jsonl       model      16  100.0%  100.0%      —   100.0%  100.0%  (16 of 16)
+people_train.jsonl       combined   16  100.0%  100.0%      —   100.0%  100.0%  (16 of 16)
+
+Sentence by sentence against "before" (combined): test_templates 32 fixed, 10 broken; test_handwritten 1 fixed, 0 broken.
+
+How to read it:
+- "Does the system understand what people write?" 18 of 25 (72%), step 1: measured before anything was
+  trained or fixed for these sentences.
+- "Did training on people's sentences help on sentences it had not seen?" No: 6 of 9 before, 6 of 9 after
+  (step 2). 9 of 9 (step 3) is not a measurement. 9 sentences are few: one sentence is 11 points.
+- A new blind test needs new sentences in the Sheet: run nlu/import_people.py again, it splits them the same way.
+- Two of the 68 handwritten test sentences ("more than three people", "thank you") are also template
+  training sentences; this was so on 2026-11-24 too.

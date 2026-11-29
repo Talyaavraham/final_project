@@ -21,6 +21,18 @@ MOVE_SPEED = 0.15   # below this => standing / parked
 MAX_GAP = 3.0       # seconds without a detection that split a track
 EDGE = 2.0          # % of the frame — a box this close touches the border
 NEAR_DIST = 25.0    # % of frame width — "with" / "next to" means closer than this
+# Fire, smoke, a gun, a knife are "is it there, and when", not "which one": their detections are joined
+# into a segment by time and place, whatever track id they carry. A tracker links them badly (a small
+# gun moves more than its own size between two frames at 1 fps; a weak hit never starts a track), and
+# every detection it leaves alone would be dropped as a single weak detection.
+STITCH_EVENTS = 1   # 0 = the old rule (one segment per tracker id), kept for eval/index_rules_bench.py
+STITCH_DIST = NEAR_DIST   # % of frame width between two boxes of one event (0 when they overlap)
+EVENT_ID_BASE = 10_000_000   # track ids of stitched event segments
+# What a detector's confidence does not tell, measured on the benchmark videos (eval/results/index_rules_2026-11-26.txt):
+# a gun or a knife in a hand is small, and most false "knives" are boxes that fill a third of the frame or more;
+# a real fire has at least one sure detection, a false one (a lamp, a reflection) is a run of weak ones.
+EVENT_MAX_SIZE = {"gun": 30.0, "knife": 30.0}   # longer side of the box, % of frame width; a bigger box is not that object
+EVENT_PEAK = {"fire": 0.5, "smoke": 0.5}        # the event needs one detection this sure; weaker ones only extend it
 MIN_SEMANTIC = float(os.environ.get("MIN_SEMANTIC", "0.20"))  # CLIP crop similarity below this => not a match
 # words the detector has no class for ("knife", "gun", "package") leave CLIP as the
 # only evidence, so the crop must match clearly; measured on UCF-Crime (eval/sweep_crops.py)
@@ -28,11 +40,54 @@ MIN_SEMANTIC_UNKNOWN = float(os.environ.get("MIN_SEMANTIC_UNKNOWN", "0.27"))
 
 
 # ---------------------------------------------------------------- segments
+def box_gap(a, b, W=16, H=9):
+    """Distance between two boxes (x, y, w, h in % of the frame), in % of the frame width; 0 when they overlap."""
+    dx = max(a[0] - (b[0] + b[2]), b[0] - (a[0] + a[2]), 0.0)
+    dy = max(a[1] - (b[1] + b[3]), b[1] - (a[1] + a[3]), 0.0) * H / W
+    return float(np.hypot(dx, dy))
+
+
+def stitch_events(dets, W=16, H=9, max_gap=None, max_dist=None):
+    """
+    Detections of ONE event class, [(t, conf, x, y, w, h, color), ...], grouped into events: a detection
+    joins the nearest group whose last detection is in an earlier frame, at most max_gap seconds back and
+    at most max_dist away; otherwise it starts a group. Two boxes of one frame are two events.
+    """
+    max_gap = MAX_GAP if max_gap is None else max_gap
+    max_dist = STITCH_DIST if max_dist is None else max_dist
+    groups = []
+    for d in sorted(dets):
+        best, best_gap = None, None
+        for g in groups:
+            dt = d[0] - g[-1][0]
+            if dt <= 0 or dt > max_gap:
+                continue
+            gap = box_gap(g[-1][2:6], d[2:6], W, H)
+            if gap <= max_dist and (best is None or gap < best_gap):
+                best, best_gap = g, gap
+        if best is None:
+            groups.append([d])
+        else:
+            best.append(d)
+    return groups
+
+
 def track_segments(rows, duration=None, W=16, H=9):
-    """rows: (t, track_id, cls, conf, x, y, w, h, color) -> list of segments."""
-    tracks = defaultdict(list)
+    """
+    rows: (t, track_id, cls, conf, x, y, w, h, color) -> list of segments.
+    One segment per tracker id (split where it was not seen for MAX_GAP seconds); the event classes
+    (fire, smoke, gun, knife) are grouped by time and place instead, see STITCH_EVENTS, after the boxes
+    too big to be a gun or a knife are left out (EVENT_MAX_SIZE), and a fire or smoke event is kept
+    only with one sure detection in it (EVENT_PEAK).
+    """
+    tracks, events = defaultdict(list), defaultdict(list)
     for t, tid, cls, conf, x, y, w, h, color in rows:
-        tracks[(tid, cls)].append((t, conf, x, y, w, h, color))
+        if max(w, h * H / W) > EVENT_MAX_SIZE.get(cls, 1e9):
+            continue
+        if STITCH_EVENTS and cls in EVENT_CLASSES:
+            events[cls].append((t, conf, x, y, w, h, color))
+        else:
+            tracks[(tid, cls)].append((t, conf, x, y, w, h, color))
 
     segments = []
     for (tid, cls), dets in tracks.items():
@@ -48,6 +103,15 @@ def track_segments(rows, duration=None, W=16, H=9):
             seg = make_segment(tid, cls, part, duration, W, H)
             if seg:
                 segments.append(seg)
+    n = 0
+    for cls in sorted(events):
+        for group in stitch_events(events[cls], W, H):
+            if max(d[1] for d in group) < EVENT_PEAK.get(cls, 0.0):
+                continue
+            seg = make_segment(EVENT_ID_BASE + n, cls, group, duration, W, H)
+            if seg:
+                segments.append(seg)
+                n += 1
     segments.sort(key=lambda s: s["t"])
     return segments
 
