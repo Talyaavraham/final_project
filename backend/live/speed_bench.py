@@ -66,7 +66,7 @@ def device_name():
         import torch
         if live_engine.DEVICE not in (None, "cpu") and torch.cuda.is_available():
             return "GPU " + torch.cuda.get_device_name(0)
-        return f"CPU ({os.cpu_count()} threads, torch {torch.get_num_threads()})"
+        return f"CPU ({os.cpu_count()} threads)"     # torch's own count shows per row: the library sets it at the first frame
     except Exception:  # noqa: BLE001
         return "CPU"
 
@@ -91,7 +91,7 @@ def main():
              "",
              f"{'what runs':42s} {'ms/frame':>9s} {'p90 ms':>7s} {'fps':>6s}"]
     print("\n".join(lines), flush=True)
-    thread_list = [int(t) for t in args.threads.split(",") if t.strip()] or [0]
+    thread_list = [int(t) for t in args.threads.split(",") if t.strip()] or [live_engine.THREADS]
     for threads in thread_list:
       live_engine.THREADS = threads
       if len(thread_list) > 1 or threads:

@@ -37,9 +37,10 @@ EXTRA_MODELS = [m.strip() for m in os.environ.get("LIVE_EXTRA", _default_extra).
 CONF = float(os.environ.get("LIVE_CONF", "0.25"))
 IMGSZ = int(os.environ.get("LIVE_IMGSZ", "640"))
 DEVICE = os.environ.get("LIVE_DEVICE") or None
-# CPU threads for PyTorch. The YOLO library sets min(8, cores - 1) when it loads a model, and the measured speed
-# on Maya's laptop reported 1 (live/results/speed_MayaL.txt). Empty = leave the library's choice.
-THREADS = int(os.environ.get("LIVE_THREADS") or 0)
+# CPU threads for PyTorch. The YOLO library sets min(8, cores - 1) when it starts a predictor. On Maya's laptop
+# (12 threads, a hybrid Intel CPU) 4 threads were the fastest, ~30% faster than the library's 8
+# (live/results/speed_MayaL_2026-11-29.txt). LIVE_THREADS=0 leaves the library's choice.
+THREADS = int(os.environ.get("LIVE_THREADS") or min(4, os.cpu_count() or 1))
 # A detector runs only when a rule asks for one of its classes: a "raise a
 # hand" rule needs the pose model alone, which is ~3x faster on a CPU than
 # pose + COCO + security.pt on every frame.
