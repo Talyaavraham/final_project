@@ -6,8 +6,8 @@ import import_people as ip  # noqa: E402
 
 
 def row(text, meant, obj="", hands="", people="", who="נועה"):
-    return {"מי כתב": who, "המשפט, במילים שלך": text, "מה התכוונת": meant, "איזה חפץ": obj,
-            "כמה ידיים": hands, "כמה אנשים": people, "הערות": ""}
+    return {"מי כתב": who, "המשפט, במילים שלך": text, "מה התכוונת": meant, "איזה חפץ (אם יש)": obj,
+            "כמה ידיים (רק ל'מרים ידיים')": hands, "כמה אנשים (רק ל'כמה אנשים')": people, "הערות": ""}
 
 
 def test_convert():

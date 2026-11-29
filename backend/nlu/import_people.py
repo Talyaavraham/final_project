@@ -28,10 +28,16 @@ HANDS = {"יד אחת": 1, "שתי ידיים": 2}
 NEEDS_OBJECT = {"object", "hold", "raise_object", "snatch"}
 
 
+def _short_keys(r):
+    """headers may carry a note in brackets ("כמה ידיים (רק ל'מרים ידיים')"): key them by the words before it."""
+    return {(k or "").split("(")[0].strip(): v for k, v in r.items()}
+
+
 def convert(rows):
     """rows: dicts keyed by the Sheet's headers -> (records, skipped reasons)."""
     out, skipped = [], []
     for i, r in enumerate(rows, start=2):
+        r = _short_keys(r)
         text = (r.get("המשפט, במילים שלך") or "").strip()
         meant = (r.get("מה התכוונת") or "").strip()
         if not text:
