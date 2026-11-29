@@ -379,6 +379,55 @@ def _understand(text, classes=None):
     return {**k, "source": "rules", "confidence": conf}
 
 
+# Parts of a request that no rule can see (2026-11-29, from the Sheet of sentences people wrote: "משהו רץ עם
+# אקדח", "מתקרב עם סכין לגב של...", "שני אנשים הולכים מכות"). When the rest makes a rule, the user is told
+# which words are left out and asked before the partial rule runs, instead of it running silently.
+PARTIAL_WORDS = {
+    # moving
+    "רץ", "רצה", "רצים", "רצות", "בורח", "בורחת", "בורחים", "נופל", "נופלת", "נפל", "נפלה", "קופץ", "קופצת",
+    "מתקרב", "מתקרבת", "מתקרבים", "מתגנב", "מתגנבת", "מסתתר", "מסתתרת", "מטפס", "מטפסת", "שוכב", "שוכבת",
+    # violence / sounds / looks
+    "מכות", "מרביץ", "מרביצה", "מתקוטט", "מתקוטטים", "דוחף", "דוחפת", "בועט", "בועטת", "שובר", "שוברת",
+    "פורץ", "פורצת", "צועק", "צועקת", "צורח", "צורחת", "בוכה", "חשוד", "חשודה", "חשודים", "חשודות",
+    "מוזר", "מוזרה", "עצבני", "עצבנית", "לחוץ", "לחוצה",
+    "run", "runs", "running", "ran", "flee", "flees", "fleeing", "fall", "falls", "falling", "fell", "jump",
+    "jumps", "jumping", "approach", "approaches", "approaching", "sneak", "sneaks", "sneaking", "hide", "hides",
+    "hiding", "climb", "climbs", "climbing", "fight", "fights", "fighting", "punch", "punches", "kick", "kicks",
+    "push", "pushes", "shout", "shouts", "shouting", "scream", "screams", "screaming", "cry", "cries", "crying",
+    "suspicious", "weird", "strange", "nervous",
+}
+_HE_PREFIX = ("כש", "ש", "ו", "ה", "כ", "ל", "ב", "מ")
+
+
+def partial_words(text, rule=None):
+    """the words of `text` that name something no rule detects (PARTIAL_WORDS), as written. Words the rule
+    itself stands on are left out ("בורח עם" of a snatch rule)."""
+    low = " " + " ".join(tokenize(text)) + " "
+    if rule and rule.get("kind") == "snatch":
+        for w in SNATCH_WORDS:
+            low = low.replace(f" {w} ", " ")
+    escape = {"רץ", "רצה", "רצים", "רצות", "בורח", "בורחת", "בורחים", "run", "runs", "running", "ran",
+              "flee", "flees", "fleeing"}
+    out = []
+    for tok in low.split():
+        base = tok if tok in PARTIAL_WORDS else next(
+            (tok[len(p):] for p in _HE_PREFIX if tok.startswith(p) and tok[len(p):] in PARTIAL_WORDS), None)
+        if rule and rule.get("kind") == "snatch" and base in escape:
+            continue                       # running off with it is part of a snatch
+        if base and base not in out:
+            out.append(base)               # "שרץ" is shown as "רץ"
+    return out
+
+
+def partial_note(words, rule, he=True):
+    w = ", ".join(f'"{x}"' for x in words)
+    label = rule["label"]
+    if he:
+        when = ("כשיש " if label[:1].isdigit() else "כש") + label
+        return f"את {w} אני עוד לא יודעת לזהות, אז אתריע רק {when}. להפעיל ככה?"
+    return f"I can't detect {w} yet, so I'd only alert when {label[:1].lower() + label[1:]}. Turn it on like that?"
+
+
 def parse(text: str, classes=None) -> dict:
     """-> {"rule": rule, "source"} or {"rule": None, "reason", "source"}"""
     classes = list(classes or DEFAULT_CLASSES)
@@ -397,7 +446,12 @@ def parse(text: str, classes=None) -> dict:
     rule = make_rule(text, u["kind"], u["object"], parse_people(text) or 1, parse_duration(text),
                      source=u["source"], hands=u["hands"] or 2)
     rule["confidence"] = u["confidence"]
-    return {"rule": rule, "source": u["source"]}
+    out = {"rule": rule, "source": u["source"]}
+    left_out = partial_words(text, rule)
+    if left_out:
+        out["partial"] = left_out
+        out["note"] = partial_note(left_out, rule, he)
+    return out
 
 
 # ------------------------------------------------------------------ evaluation
