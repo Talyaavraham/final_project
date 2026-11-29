@@ -14,6 +14,12 @@
 
 ## בעבודה, בראנץ `live-action-alerts`
 
+עוד אין שינויים אחרי המיזוג של 0.3.0.
+
+---
+
+## 0.3.0 — 2026-11-29 (משפטים של אנשים אמיתיים, כללי האינדקס ותוצאות המודל הנלמד מוזגו ל-`main`)
+
 ### 2026-11-29: מודל השפה של ההתרעות לומד מהמשפטים הראשונים שאנשים כתבו
 **נוסף** (`backend/nlu/data/people_sheet.csv`, `people_train.jsonl`, `train_people_style.jsonl`, `backend/nlu/results/eval_2026-11-29_hash.txt`, `backend/tests/test_nlu_people.py`); **שונה** (`backend/nlu/import_people.py`, `backend/alert_rules.py`, `backend/nlu/make_dataset.py`, `train.py`, `evaluate.py`, `model.npz`, `data/test_people.jsonl`, `backend/nlu/README.md`, `backend/tests/test_import_people.py`):
 - **למה:** מאיה וטליה כתבו ותייגו 25 משפטים ב-Sheet (מאיה 18, טליה 7), וטליה ביקשה שהמודל ילמד מהם.
