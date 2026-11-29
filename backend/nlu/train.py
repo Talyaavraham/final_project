@@ -9,7 +9,8 @@ on top of a sentence encoder.
     pip install scikit-learn
     python nlu/make_dataset.py                       # the template sentences
     python nlu/train.py                              # -> nlu/model.npz  (encoder: hash, seconds on a CPU)
-    python nlu/train.py --encoder minilm             # multilingual sentence encoder (download ~470 MB)
+    python nlu/train.py --encoder e5                 # -> nlu/model_e5.npz  (sentence encoder that knows meaning;
+                                                     #    1.1 GB download the first time, ~5 minutes on a CPU)
     python nlu/train.py --extra FILE FILE@10         # other extra files; "@10" = each sentence counts as 10
 
 By default two extra files are added when they exist (data/):
@@ -27,7 +28,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from nlu.features import make_encoder          # noqa: E402
+from nlu.features import ENCODERS, make_encoder          # noqa: E402
 
 NEEDS_OBJECT = {"object", "hold", "raise_object"}
 
@@ -41,17 +42,17 @@ PEOPLE_WEIGHT = 10          # 16 sentences next to 16,000 template sentences
 DEFAULT_EXTRA = ["train_people_style.jsonl", f"people_train.jsonl@{PEOPLE_WEIGHT}"]
 
 
-def fit_head(X, y, C, weight):
+def fit_head(X, y, C, weight, dtype=np.float16):
     from sklearn.linear_model import LogisticRegression
     labels = sorted(set(y))
     if len(labels) == 1:                   # one class only: constant head
-        return np.zeros((X.shape[1], 1), np.float16), np.zeros(1, np.float32), labels
+        return np.zeros((X.shape[1], 1), dtype), np.zeros(1, np.float32), labels
     clf = LogisticRegression(C=C, max_iter=3000, class_weight="balanced")
     clf.fit(X, y, sample_weight=weight)
     W, b = clf.coef_.T, clf.intercept_
     if W.shape[1] == 1:                    # binary: sklearn keeps one column
         W, b = np.hstack([-W, W]), np.array([-b[0], b[0]])
-    return W.astype(np.float16), b.astype(np.float32), [str(c) for c in clf.classes_]
+    return W.astype(dtype), b.astype(np.float32), [str(c) for c in clf.classes_]
 
 
 def main():
@@ -60,10 +61,12 @@ def main():
     ap.add_argument("--extra", nargs="*", default=None,
                     help='more training files (same format), "FILE@W" = weight W per sentence; '
                          "default: the people files of nlu/data that exist")
-    ap.add_argument("--encoder", default="hash", choices=["hash", "minilm"])
+    ap.add_argument("--encoder", default="hash", choices=ENCODERS)
     ap.add_argument("--C", type=float, default=10.0, help="inverse regularisation strength")
-    ap.add_argument("--out", default=os.path.join(HERE, "model.npz"))
+    ap.add_argument("--out", default=None, help="default: model.npz for hash, model_<encoder>.npz otherwise")
     args = ap.parse_args()
+    if args.out is None:
+        args.out = os.path.join(HERE, "model.npz" if args.encoder == "hash" else f"model_{args.encoder}.npz")
 
     rows = read(args.train)
     weight = [1.0] * len(rows)
@@ -79,10 +82,12 @@ def main():
         print(f"+ {len(more)} sentences from {os.path.basename(path)}" + (f" (weight {w})" if w else ""))
     weight = np.array(weight, np.float32)
     t0 = time.time()
-    enc = make_encoder(args.encoder)
+    enc = make_encoder(args.encoder, download=True)
     X = enc.sparse_matrix([r["text"] for r in rows])
     print(f"{len(rows)} sentences encoded with '{args.encoder}' in {time.time() - t0:.1f}s")
 
+    # half precision keeps the 65,536-row letters model small; a sentence encoder's heads are a few kB anyway
+    dtype = np.float16 if args.encoder == "hash" else np.float32
     out = {"encoder": np.array(args.encoder), "n_train": np.array(len(rows))}
     heads = {
         "kind": [i for i in range(len(rows))],
@@ -91,7 +96,7 @@ def main():
     }
     for name, idx in heads.items():
         y = [str(rows[i][name]) for i in idx]
-        W, b, labels = fit_head(X[idx], y, args.C, weight[idx])
+        W, b, labels = fit_head(X[idx], y, args.C, weight[idx], dtype)
         out[f"{name}_W"], out[f"{name}_b"], out[f"{name}_labels"] = W, b, np.array(labels)
         print(f"  {name:6s} {len(idx):5d} sentences, {len(labels)} labels: {', '.join(labels)}")
     np.savez_compressed(args.out, **out)

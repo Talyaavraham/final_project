@@ -31,6 +31,9 @@ backend/eval/redo.txt
 backend/eval/benchmark.db
 backend/eval/benchmark_videos/
 
+# nlu: sentence vectors kept by compare_encoders.py
+backend/nlu/.cache/
+
 # live mode: our own videos and the perception cache (big, local); labels.json and results are kept
 backend/live/data/videos/
 backend/live/data/perception/
