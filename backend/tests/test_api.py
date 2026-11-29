@@ -159,8 +159,8 @@ def test_bad_names_rejected(client):
 def test_partial_rule_waits_for_a_yes(client):
     import main
     main.live.rules.clear()
-    r = client.post("/live/rules", json={"text": "משהו רץ עם אקדח בידיים"}).json()
-    assert r["pending"] and r["partial"] == ["רץ"] and not main.live.rules
-    r = client.post("/live/rules", json={"text": "משהו רץ עם אקדח בידיים", "confirm": True}).json()
+    r = client.post("/live/rules", json={"text": "מישהו צועק עם אקדח"}).json()
+    assert r["pending"] and r["partial"] == ["צועק"] and not main.live.rules
+    r = client.post("/live/rules", json={"text": "מישהו צועק עם אקדח", "confirm": True}).json()
     assert r.get("new") and len(main.live.rules) == 1
     main.live.rules.clear()

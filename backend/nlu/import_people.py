@@ -48,7 +48,9 @@ TEST_SLOTS = (1, 3)         # of every 5 sentences of a kind (in hash order), th
 
 KIND = {"רואים חפץ": "object", "מחזיק חפץ": "hold", "מרים חפץ": "raise_object", "מרים ידיים": "hands_up",
         "כמה אנשים": "person", "מצית אש": "ignite", "חוטף / לוקח חפץ": "snatch",
-        "משהו אחר (המערכת לא יודעת)": "none"}
+        "משהו אחר (המערכת לא יודעת)": "none",
+        # 2026-11-29: two kinds of rule added after the first sentences were labelled (alert_rules run / approach)
+        "רץ": "run", "מתקרב לאדם אחר": "approach"}
 OBJECT = {"סכין": "knife", "אקדח": "gun", "נשק": "gun", "תיק": "bag", "טלפון": "cell phone", "בקבוק": "bottle",
           "מספריים": "scissors", "מחבט": "baseball bat", "כוס": "cup", "מחשב נייד": "laptop",
           "מטרייה": "umbrella", "ספר": "book", "אש": "fire", "עשן": "smoke", "אש / עשן": "fire_or_smoke",
@@ -110,7 +112,10 @@ def convert(rows):
             elif not obj:
                 skipped.append((i, text, "the action needs an object, none chosen"))
                 continue
-        rec = {"text": text, "kind": kind, "object": obj if kind in NEEDS_OBJECT else "",
+        if kind in alert_rules.OPTIONAL_OBJECT and obj is None:      # running with an object no detector knows
+            kind, obj = "none", ""
+        rec = {"text": text, "kind": kind,
+               "object": (obj or "") if kind in NEEDS_OBJECT or kind in alert_rules.OPTIONAL_OBJECT else "",
                "hands": HANDS.get((r.get("כמה ידיים") or "").strip(), 2) if kind == "hands_up" else 0,
                "author": (r.get("מי כתב") or "").strip()}
         if kind == "person":

@@ -1,8 +1,8 @@
 {"text": "תחפשי חטיפה של ילד", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
 {"text": "תחפשי אם יש מישהו שגונב או לוקח טלפון של מישהו אחר", "kind": "snatch", "object": "cell phone", "hands": 0, "author": "טליה"}
 {"text": "תחפשי אישה שגונבת תיק", "kind": "snatch", "object": "bag", "hands": 0, "author": "מאיה"}
-{"text": "מישהי מתקרבת עם סכין לגב של מישהי אחרת", "kind": "hold", "object": "knife", "hands": 0, "author": "מאיה"}
-{"text": "מישהי רצה עם אקדח בידיים", "kind": "hold", "object": "gun", "hands": 0, "author": "מאיה"}
+{"text": "מישהי מתקרבת עם סכין לגב של מישהי אחרת", "kind": "approach", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "מישהי רצה עם אקדח בידיים", "kind": "run", "object": "gun", "hands": 0, "author": "מאיה"}
 {"text": "תחפשי אש", "kind": "object", "object": "fire", "hands": 0, "author": "טליה"}
 {"text": "אם את רואה אנשים חשודים - לבושים שחור או עם כיסוי פנים תעדכני", "kind": "person", "object": "", "hands": 0, "author": "טליה", "min_people": 1}
 {"text": "מישהי לוקחת חבילה מהדלת", "kind": "none", "object": "", "hands": 0, "author": "טליה"}

@@ -34,10 +34,13 @@ import re
 import uuid
 from typing import Optional
 
-KINDS = ["object", "hold", "raise_object", "hands_up", "person", "ignite", "snatch"]
+KINDS = ["object", "hold", "raise_object", "hands_up", "person", "ignite", "snatch", "run", "approach"]
+# run / approach (2026-11-29): built from what is already there (the skeleton's box over time, the wrist on an
+# object), no new model. The object is optional: "מישהו רץ" / "מישהו רץ עם אקדח".
+OPTIONAL_OBJECT = {"run", "approach"}
 NEEDS_OBJECT = {"object", "hold", "raise_object", "snatch"}
 
-DEFAULT_DURATION = {"object": 0.5, "hold": 1.0, "raise_object": 0.4, "hands_up": 1.0, "person": 1.0,
+DEFAULT_DURATION = {"run": 0.6, "approach": 0.0, "object": 0.5, "hold": 1.0, "raise_object": 0.4, "hands_up": 1.0, "person": 1.0,
                     "ignite": 0.5, "snatch": 0.3}
 DEFAULT_COOLDOWN = 5.0
 GAP = 0.7               # s: a condition that is off for less than this is still "on"
@@ -110,9 +113,16 @@ HOLDER_WORDS = PEOPLE_WORDS + ["hand", "hands", "יד", "ביד", "ידיים", 
 WEAPONS = {"knife", "gun", "baseball bat", "scissors"}
 # actions the live system cannot see yet: better "not understood" than a wrong rule
 UNSUPPORTED_WORDS = ["fall", "falls", "falling", "fell", "fight", "fights", "fighting", "hit", "hits",
-                     "punch", "punches", "kick", "kicks", "scream", "screams", "run", "runs", "running",
+                     "punch", "punches", "kick", "kicks", "scream", "screams",
                      "נופל", "נופלת", "נפל", "נפלה", "רב", "רבים", "מכה",
-                     "מרביץ", "מרביצה", "בועט", "צועק", "צועקת", "רץ", "רצה", "מתקוטטים"]
+                     "מרביץ", "מרביצה", "בועט", "צועק", "צועקת", "מתקוטטים"]
+# moving fast / closing in on someone: rules of their own (Evaluator._run / _approach)
+RUN_WORDS = ["run", "runs", "running", "ran", "flee", "flees", "fleeing", "sprint", "sprints", "sprinting",
+             "רץ", "רצה", "רצים", "רצות", "בורח", "בורחת", "בורחים", "דוהר", "דוהרת"]
+APPROACH_WORDS = ["approach", "approaches", "approaching", "sneaks up", "sneak up", "comes up to", "goes up to",
+                  "מתקרב", "מתקרבת", "מתקרבים", "ניגש", "ניגשת", "מתגנב", "מתגנבת"]
+TAKE_WORDS = ["grab", "grabs", "grabbed", "take", "takes", "took", "לוקח", "לוקחת", "לקח", "לקחה", "תופס", "תופסת",
+              "חוטף", "חוטפת", "גונב", "גונבת"]
 # taking something that is not yours (needs an object: "steals a bag"; "someone steals" alone is not understood)
 SNATCH_WORDS = ["snatch", "snatches", "snatching", "steal", "steals", "stealing", "stole", "rob", "robs",
                 "runs off with", "takes away", "grabs and runs", "pickpockets",
@@ -211,7 +221,7 @@ def make_rule(text, kind, obj="", min_people=1, duration=None, cooldown=None,
         obj = "bag"
     rule = {
         "id": uuid.uuid4().hex[:8], "text": text, "kind": kind,
-        "object": obj if kind in NEEDS_OBJECT or (kind == "ignite" and obj in FIRE_CHOICES) else "",
+        "object": obj if kind in NEEDS_OBJECT or kind in OPTIONAL_OBJECT or (kind == "ignite" and obj in FIRE_CHOICES) else "",
         "min_people": max(1, int(min_people or 1)) if kind == "person" else 1,
         "hands": (1 if int(hands or 2) == 1 else 2) if kind == "hands_up" else 0,
         "duration": float(duration) if duration is not None else DEFAULT_DURATION[kind],
@@ -238,6 +248,8 @@ def _what(rule, hebrew):
             "person": "מישהו בפריים" if n == 1 else f"{n} אנשים או יותר בפריים",
             "ignite": "מישהו מצית אש",
             "snatch": f"מישהו לוקח {o} שלא שלו",
+            "run": f"מישהו רץ עם {o}" if o else "מישהו רץ",
+            "approach": f"מישהו מתקרב לאדם אחר עם {o}" if o else "מישהו מתקרב לאדם אחר",
         }[k]
     return {
         "object": f"a {o} is in view",
@@ -247,6 +259,8 @@ def _what(rule, hebrew):
         "person": "someone is in view" if n == 1 else f"{n} or more people in view",
         "ignite": "someone starts a fire",
         "snatch": f"someone takes a {o} that is not theirs",
+        "run": f"someone runs with a {o}" if o else "someone runs",
+        "approach": f"someone comes up to another person with a {o}" if o else "someone comes up to another person",
     }[k]
 
 
@@ -288,6 +302,13 @@ def parse_rules(text: str, classes=None) -> Optional[dict]:
         return make_rule(text, "ignite", "", duration=duration, source="rules")
     if (obj and obj not in ("fire", "smoke")) and (_any(tokens, SNATCH_WORDS) or any(f" {w} " in low for w in SNATCH_WORDS if " " in w)):
         return make_rule(text, "snatch", obj, duration=duration, source="rules")
+    bare = tokens + [t[1:] for t in tokens if t[:1] in "שוה" and len(t) > 2]     # "שרץ", "והתקרב"
+    closing = _any(bare, APPROACH_WORDS) or any(f" {w} " in low for w in APPROACH_WORDS if " " in w)
+    moving = _any(bare, RUN_WORDS)
+    if moving and obj and obj not in ("fire", "smoke") and _any(tokens, TAKE_WORDS):
+        return make_rule(text, "snatch", obj, duration=duration, source="rules")     # "grabs a purse and runs"
+    if (moving or closing) and not raising and obj not in ("fire", "smoke"):
+        return make_rule(text, "approach" if closing else "run", obj, duration=duration, source="rules")
     held = bool(obj) and holding and _any(tokens, HOLDER_WORDS)
     if _any(tokens, UNSUPPORTED_WORDS + SNATCH_WORDS) and not (obj in WEAPONS and (held or raising)):
         return None
@@ -359,6 +380,8 @@ def understand(text, classes=None):
 def _understand(text, classes=None):
     kw = parse_rules(text, classes)
     k = {"kind": kw["kind"], "object": kw["object"], "hands": kw.get("hands", 0)} if kw else None
+    if k and k["kind"] in OPTIONAL_OBJECT:      # kinds the language model was never trained on: the keywords decide
+        return {**k, "source": "rules", "confidence": None}
     m = _nlu()
     if m is None:
         return {**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None}
@@ -384,14 +407,16 @@ def _understand(text, classes=None):
 # which words are left out and asked before the partial rule runs, instead of it running silently.
 PARTIAL_WORDS = {
     # moving
-    "רץ", "רצה", "רצים", "רצות", "בורח", "בורחת", "בורחים", "נופל", "נופלת", "נפל", "נפלה", "קופץ", "קופצת",
-    "מתקרב", "מתקרבת", "מתקרבים", "מתגנב", "מתגנבת", "מסתתר", "מסתתרת", "מטפס", "מטפסת", "שוכב", "שוכבת",
+    "נופל", "נופלת", "נפל", "נפלה", "קופץ", "קופצת",
+    "מסתתר", "מסתתרת", "מטפס", "מטפסת", "שוכב", "שוכבת",
     # violence / sounds / looks
     "מכות", "מרביץ", "מרביצה", "מתקוטט", "מתקוטטים", "דוחף", "דוחפת", "בועט", "בועטת", "שובר", "שוברת",
     "פורץ", "פורצת", "צועק", "צועקת", "צורח", "צורחת", "בוכה", "חשוד", "חשודה", "חשודים", "חשודות",
     "מוזר", "מוזרה", "עצבני", "עצבנית", "לחוץ", "לחוצה",
-    "run", "runs", "running", "ran", "flee", "flees", "fleeing", "fall", "falls", "falling", "fell", "jump",
-    "jumps", "jumping", "approach", "approaches", "approaching", "sneak", "sneaks", "sneaking", "hide", "hides",
+    # where from: "מתקרב לגב של..." is an approach, but from behind is not checked (no body direction)
+    "לגב", "בגב", "מאחור", "מאחורי", "מאחוריו", "מאחוריה", "behind",
+    "fall", "falls", "falling", "fell", "jump",
+    "jumps", "jumping", "hide", "hides",
     "hiding", "climb", "climbs", "climbing", "fight", "fights", "fighting", "punch", "punches", "kick", "kicks",
     "push", "pushes", "shout", "shouts", "shouting", "scream", "screams", "screaming", "cry", "cries", "crying",
     "suspicious", "weird", "strange", "nervous",
@@ -471,6 +496,15 @@ PRESENCE_BEFORE = 10.0   # s: someone near the spot this long before a fire is f
 STREAM_SETTLE = 3.0      # s: fire already there in the first seconds of a stream is not an ignition
 OWN_TIME = 1.5           # s next to an object to own it (or for an object to be "left" somewhere)
 SNATCH_MOVE = 0.5        # the object travelled this x the taker's height since they touched it
+# run: the person's box centre moves RUN_SPEED of their own height per second, measured over RUN_WINDOW s
+# (walking past a camera is ~0.5-1 height/s, running 2+). approach: the distance to another person, in
+# heights, dropped by APPROACH_DROP within APPROACH_WINDOW s, they are now within APPROACH_NEAR, and it is
+# THIS person who did the moving (more of the closing than the other). Set by hand, not tuned on any test set.
+RUN_SPEED = 1.5
+RUN_WINDOW = 1.0
+APPROACH_WINDOW = 2.0
+APPROACH_DROP = 0.6
+APPROACH_NEAR = 1.2
 
 
 def _kp(p, i):
@@ -645,6 +679,10 @@ class Evaluator:
             return self._ignite(objects, FIRE_CHOICES.get(cls or "fire_or_smoke", FIRE))
         if k == "snatch":
             return self._snatch(cls, persons, objects, now)
+        if k == "run":
+            return self._run(cls, persons, now)
+        if k == "approach":
+            return self._approach(cls, persons, now)
         out = {}
         for i, p in enumerate(persons):
             pid = _pid(p, i)
@@ -656,6 +694,57 @@ class Evaluator:
                 on = _raised(p, L_WRIST) + _raised(p, R_WRIST) >= (rule.get("hands") or 2)
             if on:
                 out[pid] = p["box"]
+        return out
+
+    def _box_at(self, pid, t):
+        """the person's box at the history entry closest to time t (None if no entry within half a window)."""
+        h = self.history.get(pid) or []
+        if not h:
+            return None, None
+        ht, hb = min(h, key=lambda e: abs(e[0] - t))
+        return (ht, hb) if abs(ht - t) <= max(0.5, 2 * self.dt) else (None, None)
+
+    def _holding(self, pid, cls, now):
+        return not cls or any(self._held(pid, w, cls, now) for w in (L_WRIST, R_WRIST))
+
+    def _run(self, cls, persons, now):
+        """moving fast: centre speed >= RUN_SPEED heights / s over the last RUN_WINDOW s (and holding cls, if any)."""
+        out = {}
+        for i, p in enumerate(persons):
+            pid = _pid(p, i)
+            t0, b0 = self._box_at(pid, now - RUN_WINDOW)
+            if t0 is None or now - t0 < 0.4:
+                continue
+            speed = _dist(_center(b0), _center(p["box"])) / _height(p) / (now - t0)
+            if speed >= RUN_SPEED and self._holding(pid, cls, now):
+                out[pid] = p["box"]
+        return out
+
+    def _approach(self, cls, persons, now):
+        """person A closes in on person B: their distance (in heights) dropped by APPROACH_DROP within
+        APPROACH_WINDOW s, they are within APPROACH_NEAR now, and A moved more towards B than B towards A."""
+        out = {}
+        ids = [(_pid(p, i), p) for i, p in enumerate(persons)]
+        for a, pa in ids:
+            if not self._holding(a, cls, now):
+                continue
+            ta, ba = self._box_at(a, now - APPROACH_WINDOW)
+            if ta is None:
+                continue
+            for b, pb in ids:
+                if b == a:
+                    continue
+                tb, bb = self._box_at(b, ta)
+                if tb is None:
+                    continue
+                h = (_height(pa) + _height(pb)) / 2
+                before = _dist(_center(ba), _center(bb)) / h
+                now_d = _dist(_center(pa["box"]), _center(pb["box"])) / h
+                a_moved = _dist(_center(ba), _center(pa["box"]))
+                b_moved = _dist(_center(bb), _center(pb["box"]))
+                if before - now_d >= APPROACH_DROP and now_d <= APPROACH_NEAR and a_moved > b_moved:
+                    out[a] = pa["box"]
+                    break
         return out
 
     def _ignite(self, objects, classes=FIRE):

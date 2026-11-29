@@ -416,7 +416,7 @@ async def live_ws(ws: WebSocket):
 # the video once at EVENT_FPS and is cached in live/data/perception (the same
 # cache live/eval_alerts.py uses); then any action rule is answered in seconds.
 EVENT_FPS = float(os.environ.get("EVENT_FPS", "3"))
-EVENT_KINDS = {"hold", "raise_object", "hands_up", "ignite", "snatch"}
+EVENT_KINDS = {"hold", "raise_object", "hands_up", "ignite", "snatch", "run", "approach"}
 EVENT_STATUS: dict[str, dict] = {}
 _offline = {"engine": None}
 _offline_lock = threading.Lock()

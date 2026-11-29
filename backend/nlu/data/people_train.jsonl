@@ -1,8 +1,9 @@
+{"text": "משהו מתקרב עם סכין לגב של משהו אחר", "kind": "approach", "object": "knife", "hands": 0, "author": "מאיה"}
+{"text": "משהו רץ עם אקדח בידיים", "kind": "run", "object": "gun", "hands": 0, "author": "מאיה"}
 {"text": "תחפש אש", "kind": "object", "object": "fire", "hands": 0, "author": "טליה"}
 {"text": "מישהו לוקח חבילה מהדלת", "kind": "none", "object": "", "hands": 0, "author": "טליה"}
 {"text": "אם רואים אקדח איפשהו תודיע לי", "kind": "object", "object": "gun", "hands": 0, "author": "מאיה"}
 {"text": "תבדוק אם רואים סכין גם אם היא לא ביד של אף אחד", "kind": "object", "object": "knife", "hands": 0, "author": "מאיה"}
-{"text": "אם מישהו עומד עם מחבט ביד אני רוצה התראה", "kind": "hold", "object": "baseball bat", "hands": 0, "author": "מאיה"}
 {"text": "Notify me if someone is holding a gun", "kind": "hold", "object": "gun", "hands": 0, "author": "מאיה"}
 {"text": "תתריע אם יש יותר מ 3 אנשים בחדר", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 4}
 {"text": "אם יש מעל חמישה אנשים תודיע לי", "kind": "person", "object": "", "hands": 0, "author": "מאיה", "min_people": 6}

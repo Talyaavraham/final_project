@@ -26,6 +26,7 @@ import alert_rules                      # noqa: E402
 from nlu.model import load              # noqa: E402
 
 NEEDS_OBJECT = alert_rules.NEEDS_OBJECT
+WITH_OBJECT = NEEDS_OBJECT | alert_rules.OPTIONAL_OBJECT    # kinds whose object is scored ("runs with a gun")
 
 
 def read(path):
@@ -52,7 +53,7 @@ def score(rows, predict):
     errors = []
     for r in rows:
         p = predict(r["text"])
-        want_obj = r["object"] if r["kind"] in NEEDS_OBJECT else ""
+        want_obj = r["object"] if r["kind"] in WITH_OBJECT else ""
         want_hands = int(r.get("hands") or 0) if r["kind"] == "hands_up" else 0
         k_ok = p["kind"] == r["kind"]
         kind += k_ok

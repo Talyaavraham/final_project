@@ -57,12 +57,13 @@ def test_number_of_people(text, n):
 
 
 def test_weapon_in_hand_is_an_alert_whatever_else_they_do():
+    # 2026-11-29: running and coming up to someone are rules of their own now (run / approach)
     r = ar.parse_rules("משהו רץ עם אקדח בידיים")               # "משהו" = how people type "מישהו"
-    assert (r["kind"], r["object"]) == ("hold", "gun")
+    assert (r["kind"], r["object"]) == ("run", "gun")
     r = ar.parse_rules("משהו מתקרב עם סכין לגב של משהו אחר")
-    assert (r["kind"], r["object"]) == ("hold", "knife")
-    assert ar.parse_rules("מישהו רץ") is None                  # running alone still cannot be seen
-    assert ar.parse_rules("מישהו רץ עם תיק") is None           # a bag is not a weapon
+    assert (r["kind"], r["object"]) == ("approach", "knife")
+    assert ar.parse_rules("מישהו רץ")["kind"] == "run"
+    assert ar.parse_rules("מישהו צועק עם אקדח")["kind"] == "hold"   # a weapon in hand, whatever else they do
 
 
 def test_seeing_people_is_a_person_rule():

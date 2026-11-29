@@ -235,11 +235,61 @@ def test_ignite_fire_only_ignores_smoke():
 
 
 def test_partial_words_are_named_and_asked_about():
-    r = ar.parse("משהו רץ עם אקדח בידיים")
-    assert r["rule"]["kind"] == "hold" and r["partial"] == ["רץ"] and "להפעיל" in r["note"]
+    r = ar.parse("מישהו צועק עם אקדח")
+    assert r["rule"]["kind"] == "hold" and r["partial"] == ["צועק"] and "להפעיל" in r["note"]
     r = ar.parse("שני אנשים הולכים מכות")
     assert r["partial"] == ["מכות"] and "כשיש 2" in r["note"]
-    assert ar.parse("תתריע אם מישהו שרץ עם סכין")["partial"] == ["רץ"]           # prefix ש stripped for display
+    assert ar.parse("תתריע אם מישהו שצועק עם סכין")["partial"] == ["צועק"]       # prefix ש stripped for display
     assert "partial" not in ar.parse("מישהו חוטף תיק ובורח")                     # running off is part of a snatch
     assert "partial" not in ar.parse("מישהו מרים סכין")
-    assert ar.parse("someone running with a gun")["note"].startswith('I can\'t detect "running"')
+    assert ar.parse("someone screaming with a gun")["note"].startswith('I can\'t detect "screaming"')
+
+
+def at(x, pid=1, gun=False):
+    """a person of height 320 px standing at x (box 100 px wide); with gun: a gun in the left hand."""
+    k = [[x, 200.0, 0.9] for _ in range(17)]
+    k[ar.L_SHOULDER], k[ar.R_SHOULDER] = [x - 10, 150, 0.9], [x + 10, 150, 0.9]
+    k[ar.L_WRIST], k[ar.R_WRIST] = [x - 30, 250, 0.9], [x + 30, 250, 0.9]
+    p = {"id": pid, "box": [x - 50, 80, x + 50, 400], "kpts": k}
+    return p, ([{"cls": "gun", "conf": 0.6, "box": [x - 40, 240, x - 20, 260]}] if gun else [])
+
+
+def moving(speed_heights, seconds=3.0, dt=0.2, gun=False):
+    frames, x = [], 100.0
+    for _ in range(int(seconds / dt)):
+        p, objs = at(x, gun=gun)
+        frames.append(([p], objs))
+        x += speed_heights * 320 * dt
+    return frames
+
+
+def test_run_rule():
+    assert ar.parse("מישהו רץ")["rule"]["kind"] == "run"
+    r = ar.parse("משהו רץ עם אקדח בידיים")["rule"]
+    assert (r["kind"], r["object"]) == ("run", "gun") and ar.rule_objects(r) == {"gun"}
+    ev = ar.Evaluator()
+    assert run(ev, ar.make_rule("x", "run"), moving(2.5), dt=0.2)[0] == 1          # running: 2.5 heights/s
+    assert run(ar.Evaluator(), ar.make_rule("x", "run"), moving(0.6), dt=0.2)[0] == 0   # walking
+    assert run(ar.Evaluator(), r, moving(2.5), dt=0.2)[0] == 0                      # running, no gun
+    assert run(ar.Evaluator(), r, moving(2.5, gun=True), dt=0.2)[0] == 1           # running with a gun
+
+
+def test_approach_rule():
+    r = ar.parse("מישהו מתקרב עם סכין לגב של מישהו")
+    assert r["rule"]["kind"] == "approach" and r["rule"]["object"] == "knife" and r["partial"] == ["לגב"]
+    rule = ar.make_rule("x", "approach")
+    frames = []
+    for i in range(15):                       # A walks from x=100 to ~800, B stands at 900
+        a, _ = at(100 + 50 * i, pid=1)
+        b, _ = at(900, pid=2)
+        frames.append(([a, b], []))
+    ev = ar.Evaluator()
+    fired = 0
+    for t, (ps, objs) in enumerate(frames):
+        alerts, _ = ev.step([rule], ps, objs, 0.2 * (t + 1))
+        fired += len(alerts)
+        if alerts:
+            assert alerts[0]["person"] == 1   # the one who walked up, not the one who stood
+    assert fired == 1
+    still = [([at(300, pid=1)[0], at(500, pid=2)[0]], [])] * 15        # two people standing close: no alert
+    assert run(ar.Evaluator(), rule, still, dt=0.2)[0] == 0
