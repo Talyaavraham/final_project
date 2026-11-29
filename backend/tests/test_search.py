@@ -28,6 +28,71 @@ def test_single_weak_detection_dropped():
     assert len(track_segments([(0, 1, "dog", .6, 10, 10, 10, 10, "brown")])) == 1
 
 
+def gun(t, x, y=40, conf=.3, tid=None):
+    return (t, -1 - int(t * 10) - int(x) if tid is None else tid, "gun", conf, x, y, 4, 4, "")
+
+
+def test_event_detections_are_joined_by_time_and_place(monkeypatch):
+    import search
+    # a weak gun, once a second, a different (or no) track id every time, moving with the hand
+    rows = [gun(10, 30), gun(11, 36), gun(12, 44), gun(14, 50)]
+    segs = track_segments(rows, duration=100)
+    assert len(segs) == 1 and segs[0]["cls"] == "gun"
+    assert segs[0]["t"] == 10 and segs[0]["dur"] == 4 and len(segs[0]["path"]) == 4
+    assert segs[0]["track_id"] >= search.EVENT_ID_BASE
+    # the old rule: four tracks of one weak detection each, all of them dropped
+    monkeypatch.setattr(search, "STITCH_EVENTS", 0)
+    assert track_segments(rows, duration=100) == []
+
+
+def test_event_stitching_keeps_apart_what_is_apart():
+    # two guns in one frame, far from each other: two events
+    both = track_segments([gun(0, 10), gun(0, 80), gun(1, 12), gun(1, 78)], duration=100)
+    assert len(both) == 2 and {round(s["box"]["x"], -1) for s in both} == {10, 80}
+    # the same place after more than MAX_GAP seconds: a new event
+    later = track_segments([gun(0, 10), gun(1, 10), gun(20, 10), gun(21, 10)], duration=100)
+    assert [s["t"] for s in later] == [0, 20]
+    # one weak detection on its own is still noise; a sure one is kept
+    assert track_segments([gun(0, 10), gun(30, 10)], duration=100) == []
+    assert len(track_segments([gun(0, 10, conf=.7)], duration=100)) == 1
+    # one track id, but the two detections are far apart: not one event
+    assert track_segments([gun(0, 5, tid=7), gun(1, 90, tid=7)], duration=100) == []
+
+
+def test_a_box_too_big_for_a_weapon_is_left_out():
+    # a "knife" that fills 40% of the frame width is a table edge or a shadow, not something in a hand
+    rows = [(t, -1 - t, "knife", .4, 30, 30, 40, 10, "") for t in range(4)]
+    assert track_segments(rows, 60) == []
+    rows = [(t, -1 - t, "knife", .4, 30, 30, 8, 10, "") for t in range(4)]
+    assert [s["cls"] for s in track_segments(rows, 60)] == ["knife"]
+    # the height counts in the same unit (% of the frame WIDTH): 60% of the height of a 16:9 frame is 34% of its width
+    rows = [(t, -1 - t, "gun", .4, 30, 30, 8, 60, "") for t in range(4)]
+    assert track_segments(rows, 60) == []
+    # the rule is about weapons only: fire may fill the frame
+    rows = [(t, -1 - t, "fire", .6, 10, 10, 80, 80, "") for t in range(4)]
+    assert [s["cls"] for s in track_segments(rows, 60)] == ["fire"]
+
+
+def test_fire_needs_one_sure_detection():
+    weak = [(t, -1 - t, "fire", .3, 40, 40, 10, 10, "") for t in range(5)]
+    assert track_segments(weak, 60) == []                     # a lamp: five weak hits, none of them sure
+    sure = weak[:2] + [(2, -9, "fire", .6, 40, 40, 10, 10, "")] + weak[3:]
+    segs = track_segments(sure, 60)
+    assert len(segs) == 1 and len(segs[0]["path"]) == 5       # the weak ones extend the event
+    # a gun's real detections are weak (median peak 0.37 on the benchmark): two of them are still an event
+    guns = [(t, -1 - t, "gun", .3, 40, 40, 5, 5, "") for t in range(2)]
+    assert [s["cls"] for s in track_segments(guns, 60)] == ["gun"]
+
+
+def test_ordinary_classes_are_not_stitched():
+    # two people side by side with different track ids stay two people
+    rows = [(t, tid, "person", .4, x, 10, 10, 20, "red") for t in (0, 1, 2) for tid, x in ((1, 10), (2, 22))]
+    assert len(track_segments(rows, duration=100)) == 2
+    # and a person detected once, weakly, by itself does not join the neighbour's track
+    rows.append((1, 3, "person", .4, 34, 10, 10, 20, "red"))
+    assert len(track_segments(rows, duration=100)) == 2
+
+
 def test_speed_and_actions():
     walker = seg("person", 0, 5, 10, 40, dx=2.0)      # ~0.36 heights/s
     runner = seg("person", 0, 5, 10, 40, dx=8.0)      # ~1.4 heights/s

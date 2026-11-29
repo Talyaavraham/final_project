@@ -5,7 +5,9 @@ Video analysis + indexing.
              -> colour per detection
              -> detections written to SQLite in batches (nothing is lost if
                 the server dies after an hour of indexing)
-             -> per-track segments (speed, entering/exiting, best box)
+             -> per-track segments (speed, entering/exiting, best box);
+                fire / smoke / gun / knife detections are joined by time and
+                place instead of by track (search.STITCH_EVENTS)
              -> optional second pass, CLIP (embed_video): vectors of whole
                 frames and of several views of every track
              -> tracks that look alike are merged into one entity
@@ -34,6 +36,7 @@ import numpy as np
 
 import db as database
 import embeddings
+from query_parser import EVENT_CLASSES
 from search import merge_entities, track_segments
 
 # one model, or a comma-separated list: each video is indexed by the model
@@ -57,8 +60,11 @@ else:
     _default_extra = ""
 EXTRA_MODELS = [m.strip() for m in os.environ.get("EXTRA_MODELS", _default_extra).split(",") if m.strip()]
 NO_COLOR = {"fire", "smoke"}  # "white fire" is not a thing: no colour attribute for these
-EXTRA_ID_BASE = 100000
-EXTRA_CONF = float(os.environ.get("EXTRA_CONF", "0.2"))  # extra models (gun, knife, fire) are rare-event detectors: keep weaker hits, tracks still need 2+      # track ids of extra models are offset so they never collide
+EXTRA_ID_BASE = 100000      # track ids of extra models are offset so they never collide
+# extra models (gun, knife, fire) are rare-event detectors: keep weaker hits than CONF_THRESHOLD, a segment still
+# needs 2+ of them. 0.25 with the event rules of search.track_segments, chosen on the benchmark videos: at 0.2
+# every weak hit reaches the index now and the search returned a quarter more segments than before.
+EXTRA_CONF = float(os.environ.get("EXTRA_CONF", "0.25"))
 CONF_THRESHOLD = float(os.environ.get("CONF_THRESHOLD", "0.3"))
 SAMPLE_FPS = float(os.environ.get("SAMPLE_FPS", "3"))
 # The extra detectors (security.pt / security_v3.pt, yolov8s each: ~2x the cost of yolov8n per frame on a CPU)
@@ -217,6 +223,17 @@ def choose_model(path: str, names=None, status: dict = None):
                 and sure >= PROBE_FOCUS * loose and sure > scores[best][0]):
             best = name
     return best, models[best]
+
+
+def event_only(model, only=None) -> bool:
+    """
+    True when everything this detector can add to the index is an event class (fire, smoke, gun, knife).
+    Such a detector runs WITHOUT the tracker: search.track_segments joins its detections by time and place.
+    With the tracker most of them never reached the index: a new track is hidden until it is matched in the
+    next frame, and at EXTRA_FPS=1 a gun in a hand is rarely matched (eval/results/index_rules_2026-11-26.txt).
+    """
+    classes = only or {class_name(model, i) for i in model.names}
+    return bool(classes) and all(c in EVENT_CLASSES for c in classes)
 
 
 def reset_tracker(model):
@@ -407,10 +424,12 @@ def index_video(path: str, name: str, sha1: str = "", status: dict = None,
         runs = [(model, 0, CONF_THRESHOLD)] + [(load_model(n), EXTRA_ID_BASE * (k + 1), EXTRA_CONF)
                                             for k, (n, _) in enumerate(specs)]
         only_of = [None] + [only or None for _, only in specs]
+        tracked = [True] + [not event_only(m, only) for (m, _, _), only in zip(runs[1:], only_of[1:])]
         if extras:
             model_name = "+".join([model_name] + extras)
-        for m, _, _ in runs:
-            reset_tracker(m)
+        for (m, _, _), with_tracker in zip(runs, tracked):
+            if with_tracker:
+                reset_tracker(m)
         status["model"] = model_name
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
@@ -442,9 +461,12 @@ def index_video(path: str, name: str, sha1: str = "", status: dict = None,
                 for k, ((m, id_base, conf_thr), only) in enumerate(zip(runs, only_of)):
                     if k > 0 and (n_sampled - 1) % extra_every:
                         continue                      # extra detectors: EXTRA_FPS, not every sampled frame
-                    res = m.track(frame, persist=True, verbose=False,
-                                  conf=conf_thr, tracker=TRACKER,
-                                  imgsz=IMGSZ)[0]
+                    if tracked[k]:
+                        res = m.track(frame, persist=True, verbose=False,
+                                      conf=conf_thr, tracker=TRACKER,
+                                      imgsz=IMGSZ)[0]
+                    else:                             # event detector: every detection, no tracker (event_only)
+                        res = m.predict(frame, verbose=False, conf=conf_thr, imgsz=IMGSZ)[0]
                     boxes += [(m, id_base, box) for box in (res.boxes or [])
                               if only is None or class_name(m, int(box.cls[0])) in only]
                 for m, id_base, box in boxes:

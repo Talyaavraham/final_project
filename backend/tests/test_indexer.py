@@ -50,29 +50,66 @@ def test_index_records_the_chosen_model(video_file, tmp_path, monkeypatch, no_cl
 def test_extra_models_run_next_to_the_chosen_one(video_file, tmp_path, monkeypatch, no_clip):
     import db as database
 
-    class GunModel(FakeModel):
-        """a 'security' detector: sees one gun wherever the fake person is"""
-        names = {0: "gun"}
+    class BagModel(FakeModel):
+        """an extra detector of an ordinary class: sees a bag wherever the fake person is"""
+        names = {0: "handbag"}
 
         def track(self, frame, **kw):
             res = FakeModel.track(self, frame, **kw)[0]
-            res.boxes = [b for b in res.boxes if b.cls[0] == 0]  # the person's box -> "gun" here
+            res.boxes = [b for b in res.boxes if b.cls[0] == 0]  # the person's box -> "bag" here
             return [res]
 
+    main_model, bags = FakeModel(), BagModel()
+    monkeypatch.setattr(indexer, "MODEL_NAMES", ["main.pt"])
+    monkeypatch.setattr(indexer, "EXTRA_MODELS", ["bags.pt"])
+    monkeypatch.setattr(indexer, "load_model",
+                        lambda name=None: {"main.pt": main_model, "bags.pt": bags}[name])
+    dbp = str(tmp_path / "x.db")
+    status = indexer.index_video(video_file, "street.mp4", db_path=dbp)
+    assert status["status"] == "ready" and status["model"] == "main.pt+bags.pt"
+    conn = database.connect(dbp)
+    classes = database.list_classes(conn, "street.mp4")
+    assert {"person", "dog", "car", "bag"} <= set(classes)
+    # the extra model's track ids live in their own range, so they never merge with a person's
+    bag_ids = {r[1] for r in database.load_detections(conn, "street.mp4") if r[2] == "bag"}
+    assert bag_ids and min(bag_ids) >= indexer.EXTRA_ID_BASE
+
+
+def test_event_detector_runs_without_the_tracker(video_file, tmp_path, monkeypatch, no_clip):
+    """
+    A detector of fire / smoke / gun / knife only: every detection goes to the index, with no track id.
+    Through the tracker a weak gun seen once a second never became a track, and the index held no gun at all.
+    """
+    import db as database
+    from conftest import _Box, _Result
+
+    class GunModel(FakeModel):
+        """sees a weak gun wherever the fake person is, and never gets a track id for it"""
+        names = {0: "gun"}
+
+        def track(self, frame, **kw):
+            raise AssertionError("an event detector must not go through the tracker")
+
+        def predict(self, frame, **kw):
+            res = FakeModel.track(self, frame, **kw)[0]
+            return [_Result([_Box(0, b.xyxy[0], None, 0.3) for b in res.boxes if b.cls[0] == 0])]
+
     main_model, gun = FakeModel(), GunModel()
+    assert indexer.event_only(gun) and not indexer.event_only(main_model)
+    assert indexer.event_only(main_model, {"gun", "knife"})        # "model.pt=gun+knife": only its event classes are kept
     monkeypatch.setattr(indexer, "MODEL_NAMES", ["main.pt"])
     monkeypatch.setattr(indexer, "EXTRA_MODELS", ["security.pt"])
     monkeypatch.setattr(indexer, "load_model",
                         lambda name=None: {"main.pt": main_model, "security.pt": gun}[name])
-    dbp = str(tmp_path / "x.db")
+    dbp = str(tmp_path / "g.db")
     status = indexer.index_video(video_file, "street.mp4", db_path=dbp)
     assert status["status"] == "ready" and status["model"] == "main.pt+security.pt"
     conn = database.connect(dbp)
-    classes = database.list_classes(conn, "street.mp4")
-    assert {"person", "dog", "car", "gun"} <= set(classes)
-    # the gun's track ids live in their own range, so they never merge with a person's
-    gun_ids = {r[1] for r in database.load_detections(conn, "street.mp4") if r[2] == "gun"}
-    assert gun_ids and min(gun_ids) >= indexer.EXTRA_ID_BASE
+    guns = [r for r in database.load_detections(conn, "street.mp4") if r[2] == "gun"]
+    assert len(guns) >= 5 and all(r[1] < 0 for r in guns)          # one a second (EXTRA_FPS), untracked
+    segs = [s for s in database.load_segments(conn, "street.mp4") if s["cls"] == "gun"]
+    assert len(segs) == 1 and segs[0]["dur"] >= 4                   # joined into one gun segment
+    assert main_model.calls >= 2 * gun.calls                        # extras run on fewer frames (EXTRA_FPS)
 
 
 class LoudModel(FakeModel):

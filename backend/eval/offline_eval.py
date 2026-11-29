@@ -31,9 +31,9 @@ import db                                   # noqa: E402
 import embeddings                           # noqa: E402
 import search                               # noqa: E402
 from evaluate import prf, score             # noqa: E402
-from query_parser import parse_rules        # noqa: E402
+from query_parser import EVENT_CLASSES, parse_rules        # noqa: E402
 
-EXTRA_CONF, SINGLE_CONF, GAP = 0.2, 0.5, 3.0     # as indexer.EXTRA_CONF / search.make_segment / MAX_GAP
+EXTRA_CONF, SINGLE_CONF, GAP = 0.2, 0.5, 3.0     # indexer.EXTRA_CONF until 2026-11-26 / search.make_segment / MAX_GAP
 
 
 def raw_segments(seconds):
@@ -68,10 +68,12 @@ def half(video):
     return int(hashlib.md5(video.encode()).hexdigest(), 16) % 2
 
 
-def answers(conn, gt, only=None, without=(), track_views=0, raw=None):
+def answers(conn, gt, only=None, without=(), track_views=0, raw=None, events=None):
     """
     Every ground-truth query through the rule parser and search.run_query.
     Yields (video, query, results); (video, None, None) for a video that is not in the index.
+    events: {video: [segments]} that replace the index's fire / smoke / gun / knife segments
+    (eval/index_rules_bench.py: the same index with another rule for building them).
     """
     dim = embeddings.embed_texts(["x"]).shape[1]
     for video, spec in gt["videos"].items():
@@ -87,6 +89,8 @@ def answers(conn, gt, only=None, without=(), track_views=0, raw=None):
             if track_views and s["embedding_vec"] is not None:
                 s["embedding_vec"] = s["embedding_vec"].reshape(-1, dim)[:track_views]
         segments += raw_segments((raw or {}).get(video, {}))
+        if events is not None:
+            segments = [s for s in segments if s["cls"] not in EVENT_CLASSES] + list(events.get(video, []))
         frames = [(t, embeddings.from_blob(b)) for t, b in db.load_frames(conn, video)]
         classes = sorted({s["cls"] for s in segments})
         for q in spec["queries"]:
