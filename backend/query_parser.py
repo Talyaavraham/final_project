@@ -144,6 +144,11 @@ HE_PREFIX = re.compile(r"^[הוושבלמכ]")
 STOP = {"a", "an", "the", "with", "and", "or", "in", "on", "at", "of", "to", "from", "someone", "somebody", "מישהו",
         "find", "show", "me", "all", "any", "is", "are", "that", "who", "where",
         "את", "עם", "של", "על", "מצא", "תמצא", "תראה", "לי", "כל", "ש", "ו",
+        # the request itself, in every form people type it ("תחפש ילד" was "לא הבנתי: תחפש" and found nothing)
+        "חפש", "חפשי", "תחפש", "תחפשי", "לחפש", "מצאי", "תמצאי", "למצוא", "תראי", "הראה", "הראי", "תציג", "תציגי",
+        "הצג", "הציגי", "אתר", "אתרי", "תאתר", "תאתרי", "תביא", "תביאי", "תן", "תני", "בבקשה", "אפשר", "רוצה",
+        "אני", "איפה", "היכן", "search", "look", "looking", "locate", "get", "give", "see", "please", "want", "can",
+        "could", "you", "for", "there",
         "frame", "screen", "image", "פריים", "הפריים", "בפריים", "מסך", "המסך", "במסך",
         # clothing words: the colour already describes them
         "shirt", "shirts", "jacket", "coat", "pants", "dress", "clothes",
