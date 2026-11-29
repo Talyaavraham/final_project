@@ -1,0 +1,18 @@
+Second batch of the Sheet "משפטים להתרעות" (rows that were not in nlu/data/people_sheet.csv when the model of
+2026-11-29 was trained): data/test_people_batch2.jsonl, 34 sentences (the whole Sheet at that time:
+data/people_sheet_2026-11-29b.csv, 61 rows).
+Caveat: 19 of the 34 are other-gender versions, written by Claude, of sentences that were already in the Sheet,
+some of them in the training part; the 14 of rows 49-62 (Maya's 8 + 6 feminine versions) are new phrasings.
+
+1. BLIND (Talya's model of 8747061, before anything below):
+   keywords 94.1% (32 of 34)   model 91.2% (31)   combined, what the server runs, 88.2% (30 of 34)
+   the 4 misses, two phrasings, each in both genders:
+     "יש למישהו/למישהי סכין ביד"          -> object knife, should be hold (possession)
+     "מישהו/מישהי מרים/ה יד עם טלפון"     -> hands_up, should be raise_object phone
+   Feminine vs masculine: the same two sentences failed in both genders, nothing failed in one gender only.
+
+2. AFTER adding templates for those two phrasings (nlu/make_dataset.py; the sentences themselves are not trained on):
+   test_people_batch2   30 -> 34 of 34   (not blind any more)
+   test_people (9)      9 of 9 -> 9 of 9
+   test_handwritten     58 of 68 -> 58 of 68
+   test_templates       54.0% -> 53.4% exact   (1776 sentences; -0.6 points: the generator's random draw changed)

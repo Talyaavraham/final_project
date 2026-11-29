@@ -363,6 +363,7 @@ def export_zip(req: ExportRequest):
 # ---------------------------------------------------------------- live mode
 class RuleRequest(BaseModel):
     text: str
+    confirm: bool = False      # the user said yes to a partial rule (alert_rules.partial_words)
 
 
 @app.post("/live/rules")
@@ -371,6 +372,9 @@ def add_live_rule(req: RuleRequest):
     if not req.text.strip():
         raise HTTPException(400, "empty text")
     out = alert_rules.parse(req.text, live.classes())
+    if out.get("rule") and out.get("partial") and not req.confirm:
+        out["pending"] = True          # part of the request cannot be detected: ask before running the rest
+        return out
     if out.get("rule"):
         out["rule"], out["new"] = live.add_rule(out["rule"])
     return out
@@ -488,7 +492,7 @@ def search_events(req: EventRequest):
     video = safe_name(req.video)
     path = video_path(video)
     out = _perception_path(video)
-    if _cached_fps(out) != EVENT_FPS:
+    if not _cache_ok(out):              # not analysed yet, or with other models than the server runs now
         st = EVENT_STATUS.get(video)
         if not st or st.get("status") in ("error", "ready"):
             EVENT_STATUS[video] = {"status": "perceiving", "progress": 0.0}
@@ -510,7 +514,17 @@ def search_events(req: EventRequest):
             t = fr["t"]
             results.append({"t": max(0.0, t - 2.0), "dur": 4.0, "best_t": t, "label": rule["label"],
                             "cls": "event" if b else "scene", "conf": 1.0, "box": box})
-    return {"event": True, "status": "ready", "rule": rule, "results": results, "total": len(results)}
+    return {"event": True, "status": "ready", "rule": rule, "results": results, "total": len(results),
+            "note": _search_note(parsed.get("note"))}
+
+
+def _search_note(note):
+    """the partial-rule note of the live mode, said of a search: no question, the search has already run."""
+    if not note:
+        return None
+    note = note.rsplit(".", 1)[0] + "."
+    return (note.replace("אתריע רק כשיש ", "אחפש רק רגעים שבהם יש ").replace("אתריע רק כש", "אחפש רק רגעים שבהם ")
+                .replace("so I'd only alert when", "so I only look for moments when"))
 
 
 def live_conf():

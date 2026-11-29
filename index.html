@@ -1212,6 +1212,22 @@ function addMsg(cls, text){
   $('messages').scrollTop = 1e9;
 }
 const botSay = t => addMsg('bot', t);
+// a bot message with answer buttons: [[label, onClick], ...]; the buttons go away once one is pressed
+function botAsk(text, buttons){
+  addMsg('bot', text);
+  const msg = $('messages').lastElementChild;
+  const row = document.createElement('div');
+  row.className = 'ask-row';
+  row.style.cssText = 'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap';
+  buttons.forEach(([label, fn]) => {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.type = 'button'; b.textContent = label;
+    b.onclick = () => { row.remove(); fn(); };
+    row.appendChild(b);
+  });
+  msg.insertBefore(row, msg.querySelector('time'));
+  $('messages').scrollTop = 1e9;
+}
 
 const rangeText = r => !r ? 'כל הסרטון'
   : r[1] === Infinity ? 'אחרי ' + fmt(r[0]) : r.map(fmt).join(' – ');
@@ -1318,6 +1334,7 @@ async function searchEvents(text, id){
   }
   state.matches = out.results; state.total = out.total;
   state.parsed = { objects: [], colors: [], actions: [], timeRange: null }; state.rawQuery = text;
+  if (out.note) botSay(out.note);
   botSay(out.total
     ? `מצאתי ${out.total === 1 ? 'רגע אחד' : out.total + ' רגעים'} שבהם ${out.rule.label}. לחיצה על תוצאה קופצת אליה.`
     : `לא מצאתי בסרטון רגע שבו ${out.rule.label}.`);
@@ -1958,21 +1975,27 @@ async function loadRules(){
 }
 
 let addingRule = false;
-async function addRule(text){
+async function addRule(text, confirm = false){
   if (!text.trim() || addingRule) return;
-  addMsg('user', text);
+  if (!confirm) addMsg('user', text);
   if (!(await needBackend())) return;
   addingRule = true;
   const he = isHe(text);
   try {
     const r = await fetch(API + '/live/rules', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, confirm }) });
     if (!r.ok) throw new Error('server ' + r.status);
     const out = await r.json();
     if (!out.rule){
       botSay((out.reason || (he ? 'לא הצלחתי להבין על מה להתריע 🤔' : "I couldn't tell what to alert you about 🤔")) + '\n' +
         (he ? 'אפשר לנסות למשל: "מישהו מרים סכין", "מישהו מצית אש", "מישהו חוטף תיק", "מישהו מרים יד", "יותר משני אנשים בחדר"'
             : 'Try for example: "someone raises a knife", "someone starts a fire", "someone snatches a bag", "hands up"'));
+      return;
+    }
+    if (out.pending){                 // part of the request cannot be detected: the user decides
+      botAsk(out.note, [
+        [he ? 'כן, להפעיל' : 'Yes, turn it on', () => { addingRule = false; addRule(text, true); }],
+        [he ? 'לא, עזבי' : 'No, leave it', () => botSay(he ? 'בסדר, לא הפעלתי. אפשר לנסח אחרת.' : "OK, I didn't turn it on.")]]);
       return;
     }
     if (out.new === false){

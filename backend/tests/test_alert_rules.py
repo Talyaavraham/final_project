@@ -232,3 +232,14 @@ def test_ignite_fire_only_ignores_smoke():
     assert play(ar.make_rule("x", "ignite", "fire"), before + smoke) == 0
     assert play(ar.make_rule("x", "ignite", "fire_or_smoke"), before + smoke) == 1
     assert play(ar.make_rule("x", "object", "fire_or_smoke"), smoke) == 1
+
+
+def test_partial_words_are_named_and_asked_about():
+    r = ar.parse("משהו רץ עם אקדח בידיים")
+    assert r["rule"]["kind"] == "hold" and r["partial"] == ["רץ"] and "להפעיל" in r["note"]
+    r = ar.parse("שני אנשים הולכים מכות")
+    assert r["partial"] == ["מכות"] and "כשיש 2" in r["note"]
+    assert ar.parse("תתריע אם מישהו שרץ עם סכין")["partial"] == ["רץ"]           # prefix ש stripped for display
+    assert "partial" not in ar.parse("מישהו חוטף תיק ובורח")                     # running off is part of a snatch
+    assert "partial" not in ar.parse("מישהו מרים סכין")
+    assert ar.parse("someone running with a gun")["note"].startswith('I can\'t detect "running"')
