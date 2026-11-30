@@ -136,3 +136,13 @@ def test_theft_question_shows_the_people():
 def test_someone_with_an_unknown_verb_is_a_person():
     r = parse("משהו שמסתובב", None)
     assert r["objects"] == ["person"] and r.get("unsupported") is None
+
+
+def test_request_words_are_not_unknown_words():
+    # "תחפש ילד" answered "לא הבנתי: תחפש" and found nothing, while "תמצא ילד" worked (2026-11-29)
+    want = parse_rules("תמצא ילד")
+    assert want["objects"] == ["person"] and want["unknown"] == [] and want["semantic"] == ""
+    for text in ("תחפש ילד", "תחפשי ילד", "חפש ילד", "תמצאי ילד", "תראי לי ילד", "אני רוצה למצוא ילד",
+                 "אפשר לחפש ילד בבקשה", "search for a child", "look for a child", "can you find a child please"):
+        p = parse_rules(text)
+        assert (p["objects"], p["unknown"], p["semantic"]) == (["person"], [], ""), text
