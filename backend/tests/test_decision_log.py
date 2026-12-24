@@ -97,3 +97,29 @@ def test_developer_mode_changes_a_threshold_and_puts_it_back():
     finally:
         c.post("/live/settings", json={"values": {"run_speed": None}})
     assert ar.RUN_SPEED == names["run_speed"]["default"]
+
+
+def test_recorded_video_action_search_says_why(tmp_path, monkeypatch):
+    """/events in developer mode: why each moment was found, and what failed when nothing was."""
+    pytest.importorskip("cv2")
+    from fastapi.testclient import TestClient
+    import main
+    import live_engine
+    cache = tmp_path / "run.mp4.jsonl"
+    models = live_engine.DET_MODELS + live_engine.EXTRA_MODELS + [live_engine.POSE_MODEL]
+    lines = [json.dumps({"video": "run.mp4", "fps": main.EVENT_FPS, "duration": 3, "w": 640, "h": 480, "models": models})]
+    t = 0.0
+    for persons, objs in moving(2.0, seconds=3.0, dt=0.2):
+        lines.append(json.dumps({"t": round(t, 3), "persons": persons, "objects": objs}))
+        t += 0.2
+    cache.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(main, "_perception_path", lambda video: str(cache))
+    monkeypatch.setattr(main, "video_path", lambda video: str(tmp_path / video))   # analysed already: no file needed
+    c = TestClient(main.app)
+    out = c.post("/events", json={"video": "run.mp4", "text": "מישהו רץ"}).json()
+    assert out["status"] == "ready" and out["total"] >= 1
+    assert out["results"][0]["why"][0][0] == "speed (body heights / s)" and out["results"][0]["why"][0][3] is True
+    assert out["why"]["rule"]["decided"] and out["why"]["checked"] > 0
+    out = c.post("/events", json={"video": "run.mp4", "text": "מישהו מחזיק סכין"}).json()
+    assert out["total"] == 0
+    assert out["why"]["fails"][0][0] == "knife seen (detector conf)"        # nothing found: the detector saw no knife

@@ -351,6 +351,10 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
 .rpill.hot{border-color:var(--danger)}
 /* developer mode */
 .devtoggle{margin-top:14px;font-size:.82rem}
+.devsearchrow{padding:0 16px 6px}
+.devsearchrow .devtoggle{margin-top:0}
+.msg.devmsg{border:1px dashed var(--border-2);font-size:.82rem;white-space:normal}
+.msg.devmsg .devhead{margin-bottom:4px}
 .devtoggle.on{background:var(--accent-soft);border-color:var(--accent)}
 .devpanel{margin-top:10px;border:1px solid var(--border-2);border-radius:12px;background:var(--panel-2);padding:12px 14px;font-size:.82rem}
 .devsec{padding:8px 0;border-bottom:1px solid var(--border)}
@@ -489,6 +493,7 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
       <button class="chip">אנשים שנכנסים לפריים</button>
       <button class="chip">a woman pushing a stroller</button>
     </div>
+    <div class="file-only devsearchrow"><button class="btn devtoggle small" id="devToggleSearch" title="בחיפוש פעולות: למה כל רגע נמצא, ומה נכשל כשלא נמצא כלום">מצב מפתח</button></div>
     <div class="chips live-only" id="liveChips">
       <button class="chip">מישהו מרים יד</button>
       <button class="chip">מישהו מרים סכין</button>
@@ -1371,6 +1376,7 @@ async function searchEvents(text, id){
   botSay(out.total
     ? `מצאתי ${out.total === 1 ? 'רגע אחד' : out.total + ' רגעים'} שבהם ${out.rule.label}. לחיצה על תוצאה קופצת אליה.`
     : `לא מצאתי בסרטון רגע שבו ${out.rule.label}.`);
+  devExplainSearch(out);
   renderResults(state.parsed);
   return true;
 }
@@ -2115,6 +2121,7 @@ function setDev(on){
   try { localStorage.setItem('devMode', on ? '1' : '0'); } catch {}
   $('devPanel').hidden = !on;
   $('devToggle').classList.toggle('on', on);
+  $('devToggleSearch').classList.toggle('on', on);
   if (on) loadSettings();
 }
 async function loadSettings(values){
@@ -2144,6 +2151,35 @@ $('devSettings').addEventListener('change', e => {
 });
 $('devReset').addEventListener('click', () => loadSettings(Object.fromEntries(dev.settings.map(st => [st.name, null]))));
 $('devToggle').addEventListener('click', () => setDev(!dev.on));
+$('devToggleSearch').addEventListener('click', () => {
+  setDev(!dev.on);
+  botSay(dev.on ? 'מצב מפתח פועל: אחרי כל חיפוש פעולה אראה למה כל רגע נמצא, ואם לא נמצא כלום, מה נכשל.' : 'מצב מפתח כבוי.');
+});
+
+// action search in a recorded video: why each moment was found, or what failed when none was
+function devExplainSearch(out){
+  if (!dev.on || !out.why) return;
+  const w = out.why, rw = w.rule || {}, m = rw.model;
+  let html = `<div class="devhead">מצב מפתח</div>
+    <div class="why">הכלל: <b>${esc(out.rule.label)}</b> · הוחלט על ידי: ${esc(heDecided(rw.decided))}` +
+    (m ? ` · מודל השפה חזה <span class="ltrv">${esc(m.kind)} ${(+m.kind_p).toFixed(2)}</span>` : '') + `</div>`;
+  if (out.total){
+    html += out.results.slice(0, 5).map(r => `<div class="devkey"><b>${fmt(r.best_t)}</b>${(r.why || []).map(chkHtml).join('')}</div>`).join('');
+    if (out.total > 5) html += `<div class="why">ועוד ${out.total - 5} רגעים.</div>`;
+  } else {
+    html += `<div class="why">נבדקו ${w.checked} מצבים (אדם או חפץ בפריים) ב-${w.frames} פריימים. מה נכשל הכי הרבה:</div>` +
+      (w.fails.length ? w.fails.map(([n, k]) => `<span class="chk no">✗ ${esc(heCheck(n))}: ב-${Math.round(100 * k / Math.max(1, w.checked))}%</span>`).join('')
+                      : '<span class="chk no">אין בסרטון אף אדם או חפץ שהכלל יכול לבדוק.</span>') +
+      (w.closest && w.closest.t != null ? `<div class="why">הכי קרוב: ${Math.round(100 * w.closest.progress)}% מהזמן הנדרש, ב-${fmt(w.closest.t)}</div>` : '');
+  }
+  html += `<div class="devnote">סף הגלאי עכשיו <span class="ltrv">${w.detector_min_conf}</span>` +
+    (w.perceived_conf != null ? ` (הניתוח של הסרטון שמר זיהויים מ-<span class="ltrv">${w.perceived_conf}</span>, אז אפשר להוריד עד שם)` : '') +
+    `. את הספים משנים במצב מפתח של המצלמה החיה, והם חלים גם כאן.</div>`;
+  const d = document.createElement('div');
+  d.className = 'msg bot devmsg';
+  d.innerHTML = html;
+  $('messages').appendChild(d); $('messages').scrollTop = 1e9;
+}
 
 function renderDev(out){
   if (!dev.on) return;

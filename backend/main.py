@@ -524,18 +524,34 @@ def search_events(req: EventRequest):
         frames = [json.loads(l) for l in f if l.strip()]
     W, H = max(1, head.get("w") or 1), max(1, head.get("h") or 1)
     rule["cooldown"] = 3.0                     # a recorded video: list every separate moment
-    ev, results = alert_rules.Evaluator(), []
+    # trace=True: every check of the rule, per person and frame, for developer mode ("why" below)
+    ev, results = alert_rules.Evaluator(trace=True), []
+    fails, checked, closest = {}, 0, {"progress": 0.0, "t": None}
     for fr in frames:
         objs = [o for o in fr["objects"] if o["conf"] >= live_conf()]
-        for a in ev.step([rule], fr["persons"], objs, fr["t"])[0]:
+        alerts, progress = ev.step([rule], fr["persons"], objs, fr["t"])
+        trace = ev.trace.get(rule["id"], {})
+        for checks in trace.values():
+            checked += 1
+            for c in checks:
+                if not c[3] and c[0] != "rule":
+                    fails[c[0]] = fails.get(c[0], 0) + 1
+        if progress.get(rule["id"], 0) > closest["progress"]:
+            closest = {"progress": progress[rule["id"]], "t": fr["t"]}
+        for a in alerts:
             b = a.get("box")
             box = ({"x": 100 * b[0] / W, "y": 100 * b[1] / H, "w": 100 * (b[2] - b[0]) / W, "h": 100 * (b[3] - b[1]) / H}
                    if b else {"x": 0, "y": 0, "w": 100, "h": 100})
             t = fr["t"]
+            key = str(a["person"]) if a["person"] is not None else next(iter(trace), None)
             results.append({"t": max(0.0, t - 2.0), "dur": 4.0, "best_t": t, "label": rule["label"],
-                            "cls": "event" if b else "scene", "conf": 1.0, "box": box})
+                            "cls": "event" if b else "scene", "conf": 1.0, "box": box,
+                            "why": trace.get(key, [])})
+    why = {"rule": rule.get("why"), "frames": len(frames), "checked": checked, "detector_min_conf": live_conf(),
+           "perceived_conf": _keep_conf(),
+           "fails": sorted(([n, k] for n, k in fails.items()), key=lambda x: -x[1])[:6], "closest": closest}
     return {"event": True, "status": "ready", "rule": rule, "results": results, "total": len(results),
-            "note": _search_note(parsed.get("note"))}
+            "note": _search_note(parsed.get("note")), "why": why}
 
 
 def _search_note(note):
@@ -545,6 +561,14 @@ def _search_note(note):
     note = note.rsplit(".", 1)[0] + "."
     return (note.replace("אתריע רק כשיש ", "אחפש רק רגעים שבהם יש ").replace("אתריע רק כש", "אחפש רק רגעים שבהם ")
                 .replace("so I'd only alert when", "so I only look for moments when"))
+
+
+def _keep_conf():
+    """the lowest detector confidence the perception cache kept: below it, lowering the threshold changes nothing."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "live"))
+    from perceive import KEEP_CONF
+    return KEEP_CONF
 
 
 def live_conf():
