@@ -367,6 +367,14 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
 .devset.changed b{color:var(--accent-2)}
 .devnote{color:var(--text-faint);font-size:.75rem;margin-top:6px}
 .devnote code,.devpanel code{direction:ltr;unicode-bidi:isolate}
+.devbtns{display:flex;gap:6px;align-items:center;font-weight:400}
+.devopt{color:var(--text-dim);font-size:.75rem;display:flex;gap:4px;align-items:center}
+.devlog{height:320px;overflow-y:auto;background:#050811;border:1px solid var(--border);border-radius:8px;padding:6px 8px;
+  font-family:ui-monospace,Consolas,monospace;font-size:.74rem;line-height:1.55}
+.logl{white-space:pre-wrap;border-bottom:1px solid rgba(255,255,255,.04)}
+.logl .ts{color:var(--text-faint);direction:ltr;unicode-bidi:isolate;margin-inline-end:6px}
+.logl.see{color:#9fb3d6} .logl.pass{color:#5fd38d} .logl.fail{color:var(--text-dim)} .logl.fail b{color:var(--danger-ink)}
+.logl.alert{color:#fff;background:rgba(198,47,59,.35)} .logl.set{color:var(--accent-2)} .logl.rule{color:#ffd166}
 .devrule{margin:6px 0 10px}
 .devrule .why{color:var(--text-faint);font-size:.75rem}
 .devkey{margin:3px 0 0;padding-inline-start:10px;border-inline-start:2px solid var(--border-2)}
@@ -581,14 +589,21 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
       <button class="btn devtoggle" id="devToggle" title="מה כל מודל רואה, למה כל כלל עובר או נכשל, ושינוי ספים"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>מצב מפתח</button>
       <div class="devpanel" id="devPanel" hidden>
         <div class="devsec">
+          <div class="devhead">לוג
+            <span class="devbtns">
+              <label class="devopt"><input type="checkbox" id="devChanges"> רק כשמשהו משתנה</label>
+              <button class="btn small" id="devPause">השהיה</button>
+              <button class="btn small" id="devClear">ניקוי</button>
+            </span>
+          </div>
+          <div class="devlog" id="devLog"><span class="rhint">מתחילים לשדר ומוסיפים כלל, והשורות יופיעו כאן.</span></div>
+          <div class="devnote">כל פריים: מה הגלאים והשלד ראו ובאיזו הסתברות, ולכל כלל אם עבר, ואם לא, איזו בדיקה נכשלה. אותו לוג נשמר גם בקובץ ב-<code>backend/live/logs</code>.</div>
+        </div>
+        <div class="devsec">
           <div class="devhead">ספים <button class="btn small" id="devReset">איפוס לברירת המחדל</button></div>
           <div id="devSettings"></div>
-          <div class="devnote">שינוי נשמר עד שמפעילים את השרת מחדש, וכל שינוי נרשם ביומן ההחלטות.</div>
+          <div class="devnote">שינוי נשמר עד שמפעילים את השרת מחדש, וכל שינוי נרשם בלוג.</div>
         </div>
-        <div class="devsec"><div class="devhead">מה המודלים רואים עכשיו</div><div id="devSeen"></div></div>
-        <div class="devsec"><div class="devhead">הכללים: למה עובר או נכשל</div><div id="devRules"></div></div>
-        <div class="devsec"><div class="devhead">התרעות אחרונות, ולמה</div><div id="devAlerts"><span class="rhint">עוד אין.</span></div></div>
-        <div class="devnote">היומן המלא נשמר ב-<code>backend/live/logs</code>. לקריאה: <code>python live/explain_log.py</code></div>
       </div>
     </div>
 
@@ -2043,6 +2058,7 @@ async function addRule(text, confirm = false){
       return;
     }
     live.rules.push(out.rule);
+    devRuleAdded(out.rule);
     botSay(out.rule.description + (live.running ? '' : he ? '\nלחצי על התחל כדי שאתחיל לצפות.' : '\nPress Start to begin watching.'));
     renderRules();
   } catch (e){
@@ -2147,7 +2163,10 @@ $('devSettings').addEventListener('input', e => {
 });
 $('devSettings').addEventListener('change', e => {
   const n = e.target.dataset?.set;
-  if (n) loadSettings({ [n]: +e.target.value });
+  if (!n) return;
+  const st = dev.settings.find(x => x.name === n);
+  logLine('set', `סף שונה: ${esc(st ? st.label : n)} → <span class="ltrv">${(+e.target.value).toFixed(2)}</span>`);
+  loadSettings({ [n]: +e.target.value });
 });
 $('devReset').addEventListener('click', () => loadSettings(Object.fromEntries(dev.settings.map(st => [st.name, null]))));
 $('devToggle').addEventListener('click', () => setDev(!dev.on));
@@ -2181,31 +2200,66 @@ function devExplainSearch(out){
   $('messages').appendChild(d); $('messages').scrollTop = 1e9;
 }
 
+const LOG_MAX = 400;
+dev.paused = false; dev.prev = {}; dev.lines = 0;
+function logLine(cls, html){
+  if (dev.paused) return;
+  const box = $('devLog');
+  if (!dev.lines) box.innerHTML = '';
+  const d = new Date(), ts = d.toLocaleTimeString('he-IL', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0').slice(0, 1);
+  const el = document.createElement('div');
+  el.className = 'logl ' + cls;
+  el.innerHTML = `<span class="ts">${ts}</span>${html}`;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+  box.appendChild(el);
+  if (++dev.lines > LOG_MAX) box.firstChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+$('devPause').addEventListener('click', e => { dev.paused = !dev.paused; e.target.textContent = dev.paused ? 'המשך' : 'השהיה'; });
+$('devClear').addEventListener('click', () => { dev.lines = 0; dev.prev = {}; $('devLog').innerHTML = ''; });
+
+// one frame -> log lines: what the models saw (with probabilities), then each rule: passed or which check failed
 function renderDev(out){
-  if (!dev.on) return;
-  const now = performance.now();
-  if (now - dev.lastDraw < 250) return;          // at most 4 times a second
-  dev.lastDraw = now;
-  const persons = out.persons.map(p => `אדם ${esc(p.id)}: ${p.conf != null ? (+p.conf).toFixed(2) : '?'} · פרקי ידיים ${(+p.kpts[9][2]).toFixed(2)} / ${(+p.kpts[10][2]).toFixed(2)}`);
-  const objs = out.objects.map(o => `${esc(OBJ_HE[o.cls] || o.cls)}: ${(+o.conf).toFixed(2)}`);
-  $('devSeen').innerHTML = (persons.concat(objs).map(t => `<span class="chk ok">${t}</span>`).join('')) || '<span class="rhint">לא רואים כלום.</span>';
+  if (!dev.on || !live.rules.length) return;
+  const onlyChanges = $('devChanges').checked;
+  const pose = out.persons.map(p => `אדם ${esc(p.id)} ${p.conf != null ? (+p.conf).toFixed(2) : '?'} (ידיים ${(+p.kpts[9][2]).toFixed(2)}/${(+p.kpts[10][2]).toFixed(2)})`).join(', ') || 'אין אנשים';
+  const det = out.objects.map(o => `${esc(OBJ_HE[o.cls] || o.cls)} ${(+o.conf).toFixed(2)}`).join(', ') || 'כלום';
+  const seen = `שלד: ${pose} · גלאים: ${det}`;
+  if (!onlyChanges || seen.replace(/\d\.\d+/g, '') !== (dev.prev.seen || '').replace(/\d\.\d+/g, '')) logLine('see', seen);
+  dev.prev.seen = seen;
   const trace = out.trace || {};
-  $('devRules').innerHTML = !live.rules.length ? '<span class="rhint">אין כללים.</span>' : live.rules.map(r => {
-    const w = r.why || {}, m = w.model;
-    const why = `הוחלט על ידי: ${esc(heDecided(w.decided) || r.source || '')}` + (m ? ` · מודל השפה חזה <span class="ltrv">${esc(m.kind)} ${(+m.kind_p).toFixed(2)}</span>` : '');
+  live.rules.forEach(r => {
     const keys = Object.entries(trace[r.id] || {});
-    return `<div class="devrule"><b>${esc(r.label || r.description)}</b> · ${Math.round((live.progress[r.id] || 0) * 100)}%
-      <div class="why">${why}</div>
-      ${keys.length ? keys.map(([k, checks]) => `<div class="devkey">${/^o/.test(k) ? 'חפץ ' + esc(k.slice(1)) : k === 'all' ? 'כל התמונה' : 'אדם ' + esc(k)}${checks.map(chkHtml).join('')}</div>`).join('')
-                    : '<div class="why">אין אף אדם או חפץ לבדוק.</div>'}</div>`;
-  }).join('');
+    const p = Math.round((live.progress[r.id] || 0) * 100);
+    let line, ok = false;
+    if (!keys.length) line = `<b>אין את מי לבדוק</b>`;
+    else {
+      const parts = keys.map(([k, checks]) => {
+        const who = /^o/.test(k) ? 'חפץ ' + esc(k.slice(1)) : k === 'all' ? '' : 'אדם ' + esc(k);
+        const failed = checks.filter(c => !c[3] && c[0] !== 'rule');
+        const shown = checks.filter(c => c[0] !== 'rule' && (c[2] || /conf/.test(c[0]) || typeof c[1] === 'number'));
+        const vals = shown.map(c => `${esc(heCheck(c[0]))} ${fmtV(c[1])}${c[2] ? ` <span class="ltrv">(${esc(c[2])})</span>` : ''}`).join(', ');
+        if (!failed.length) ok = true;
+        return (who ? who + ': ' : '') + (failed.length ? `✗ נכשל: <b>${failed.map(c => esc(heCheck(c[0]))).join(', ')}</b>` : '✓ עבר') + (vals ? ` · ${vals}` : '');
+      });
+      line = parts.join(' | ');
+    }
+    const text = `כלל "${esc(r.label || r.description)}" ${p}%: ${line}`;
+    const sig = text.replace(/\d+(\.\d+)?/g, '');
+    if (!onlyChanges || sig !== dev.prev[r.id]) logLine(ok ? 'pass' : 'fail', text);
+    dev.prev[r.id] = sig;
+  });
 }
 function devAlert(a, out){
-  const checks = ((out.trace || {})[a.rule] || {})[String(a.person ?? 'all')] || Object.values((out.trace || {})[a.rule] || {})[0] || [];
-  dev.alerts.unshift({ label: a.label || a.description, time: new Date(), checks });
-  dev.alerts = dev.alerts.slice(0, 10);
-  $('devAlerts').innerHTML = dev.alerts.map(x => `<div class="devrule"><b>${esc(x.label)}</b> · ${x.time.toLocaleTimeString('he-IL')}
-    <div class="devkey">${x.checks.map(chkHtml).join('')}</div></div>`).join('');
+  if (!dev.on) return;
+  logLine('alert', `⚠ התרעה: ${esc(a.label || a.description)}` + (a.person != null ? ` (אדם ${esc(a.person)})` : ''));
+}
+function devRuleAdded(r){
+  if (!dev.on || !r) return;
+  const w = r.why || {}, m = w.model, t = w.thresholds || {};
+  logLine('rule', `כלל חדש: "${esc(r.text)}" → ${esc(r.label)} · מילות מפתח: ${w.keywords ? esc(w.keywords.kind + (w.keywords.object ? ' / ' + w.keywords.object : '')) : 'כלום'}` +
+    (m ? ` · מודל השפה: <span class="ltrv">${esc(m.kind)} ${(+m.kind_p).toFixed(2)}, ${esc(m.object || '-')} ${(+m.object_p).toFixed(2)}</span> (סף <span class="ltrv">${t.sure}</span>)` : ' · מודל השפה: לא נשאל') +
+    ` · הוחלט: ${esc(heDecided(w.decided))}`);
 }
 setDev(dev.on);
 
