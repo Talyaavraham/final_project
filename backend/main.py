@@ -400,6 +400,17 @@ def change_live_settings(req: SettingsRequest):
         raise HTTPException(400, f"no such setting: {e}")
 
 
+@app.get("/live/log")
+def live_log():
+    """developer mode: the newest decision log of the live camera, as a file (python live/explain_log.py reads it)."""
+    import glob
+    import live_engine
+    files = sorted(glob.glob(os.path.join(live_engine.LOG_DIR, "*.jsonl")), key=os.path.getmtime)
+    if not files:
+        raise HTTPException(404, "no log yet: start the camera with a rule")
+    return FileResponse(files[-1], media_type="application/x-ndjson", filename=os.path.basename(files[-1]))
+
+
 @app.get("/live/rules")
 def list_live_rules():
     return {"rules": live.list_rules()}
@@ -445,6 +456,7 @@ _offline_lock = threading.Lock()
 class EventRequest(BaseModel):
     video: str
     text: str
+    dev: bool = False          # developer mode: also return the log, one line per frame
 
 
 def _perception_path(video):
@@ -525,7 +537,7 @@ def search_events(req: EventRequest):
     W, H = max(1, head.get("w") or 1), max(1, head.get("h") or 1)
     rule["cooldown"] = 3.0                     # a recorded video: list every separate moment
     # trace=True: every check of the rule, per person and frame, for developer mode ("why" below)
-    ev, results = alert_rules.Evaluator(trace=True), []
+    ev, results, log = alert_rules.Evaluator(trace=True), [], []
     fails, checked, closest = {}, 0, {"progress": 0.0, "t": None}
     for fr in frames:
         objs = [o for o in fr["objects"] if o["conf"] >= live_conf()]
@@ -538,6 +550,13 @@ def search_events(req: EventRequest):
                     fails[c[0]] = fails.get(c[0], 0) + 1
         if progress.get(rule["id"], 0) > closest["progress"]:
             closest = {"progress": progress[rule["id"]], "t": fr["t"]}
+        if req.dev:     # the same lines as the live log: what the models saw, and the rule's checks
+            log.append({"t": fr["t"],
+                        "persons": [[p.get("id"), p.get("conf"), p["kpts"][alert_rules.L_WRIST][2],
+                                     p["kpts"][alert_rules.R_WRIST][2]] for p in fr["persons"]],
+                        "objects": [[o["cls"], o["conf"]] for o in objs],
+                        "below": [[o["cls"], o["conf"]] for o in fr["objects"] if o["conf"] < live_conf()],
+                        "progress": progress.get(rule["id"], 0.0), "checks": trace, "alert": bool(alerts)})
         for a in alerts:
             b = a.get("box")
             box = ({"x": 100 * b[0] / W, "y": 100 * b[1] / H, "w": 100 * (b[2] - b[0]) / W, "h": 100 * (b[3] - b[1]) / H}
@@ -550,8 +569,11 @@ def search_events(req: EventRequest):
     why = {"rule": rule.get("why"), "frames": len(frames), "checked": checked, "detector_min_conf": live_conf(),
            "perceived_conf": _keep_conf(),
            "fails": sorted(([n, k] for n, k in fails.items()), key=lambda x: -x[1])[:6], "closest": closest}
-    return {"event": True, "status": "ready", "rule": rule, "results": results, "total": len(results),
-            "note": _search_note(parsed.get("note")), "why": why}
+    out = {"event": True, "status": "ready", "rule": rule, "results": results, "total": len(results),
+           "note": _search_note(parsed.get("note")), "why": why}
+    if req.dev:
+        out["log"] = log
+    return out
 
 
 def _search_note(note):

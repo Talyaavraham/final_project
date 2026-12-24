@@ -123,3 +123,21 @@ def test_recorded_video_action_search_says_why(tmp_path, monkeypatch):
     out = c.post("/events", json={"video": "run.mp4", "text": "מישהו מחזיק סכין"}).json()
     assert out["total"] == 0
     assert out["why"]["fails"][0][0] == "knife seen (detector conf)"        # nothing found: the detector saw no knife
+    assert "log" not in out                                                   # the log only in developer mode
+    out = c.post("/events", json={"video": "run.mp4", "text": "מישהו רץ", "dev": True}).json()
+    assert len(out["log"]) == len(lines) - 1 and any(f["alert"] for f in out["log"])
+    first = out["log"][0]
+    assert first["persons"][0][0] == 1 and "checks" in first and "below" in first
+
+
+def test_newest_live_log_can_be_downloaded(tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    from fastapi.testclient import TestClient
+    import main
+    import live_engine
+    monkeypatch.setattr(live_engine, "LOG_DIR", str(tmp_path))
+    c = TestClient(main.app)
+    assert c.get("/live/log").status_code == 404
+    (tmp_path / "live_a.jsonl").write_text('{"type": "rule"}\n', encoding="utf-8")
+    r = c.get("/live/log")
+    assert r.status_code == 200 and r.text.startswith('{"type": "rule"}') and "live_a.jsonl" in r.headers["content-disposition"]

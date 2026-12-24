@@ -373,6 +373,7 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
   font-family:ui-monospace,Consolas,monospace;font-size:.74rem;line-height:1.55}
 .logl{white-space:pre-wrap;border-bottom:1px solid rgba(255,255,255,.04)}
 .logl .ts{color:var(--text-faint);direction:ltr;unicode-bidi:isolate;margin-inline-end:6px}
+.logl[data-t]{cursor:pointer} .logl[data-t]:hover{background:rgba(98,166,255,.08)}
 .logl.see{color:#9fb3d6} .logl.pass{color:#5fd38d} .logl.fail{color:var(--text-dim)} .logl.fail b{color:var(--danger-ink)}
 .logl.alert{color:#fff;background:rgba(198,47,59,.35)} .logl.set{color:var(--accent-2)} .logl.rule{color:#ffd166}
 .devrule{margin:6px 0 10px}
@@ -594,6 +595,7 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
               <label class="devopt"><input type="checkbox" id="devChanges"> רק כשמשהו משתנה</label>
               <button class="btn small" id="devPause">השהיה</button>
               <button class="btn small" id="devClear">ניקוי</button>
+              <button class="btn small" id="devDownload" title="הקובץ המלא של החיבור הנוכחי">הורדה</button>
             </span>
           </div>
           <div class="devlog" id="devLog"><span class="rhint">מתחילים לשדר ומוסיפים כלל, והשורות יופיעו כאן.</span></div>
@@ -1367,7 +1369,7 @@ async function runSearch(text){
 async function searchEvents(text, id){
   let out;
   const ask = async () => (await fetch(API + '/events', { method: 'POST',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ video: state.videoName, text }) })).json();
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ video: state.videoName, text, dev: dev.on }) })).json();
   try { out = await ask(); } catch { return false; }
   if (!out || !out.event) return false;
   const d = document.createElement('div');
@@ -2194,10 +2196,28 @@ function devExplainSearch(out){
   html += `<div class="devnote">סף הגלאי עכשיו <span class="ltrv">${w.detector_min_conf}</span>` +
     (w.perceived_conf != null ? ` (הניתוח של הסרטון שמר זיהויים מ-<span class="ltrv">${w.perceived_conf}</span>, אז אפשר להוריד עד שם)` : '') +
     `. את הספים משנים במצב מפתח של המצלמה החיה, והם חלים גם כאן.</div>`;
+  if (out.log && out.log.length){
+    html += `<div class="devhead" style="margin-top:8px">לוג, פריים אחרי פריים
+      <span class="devbtns"><label class="devopt"><input type="checkbox" class="slChanges" checked> רק כשמשהו משתנה</label>
+      <button class="btn small slDownload">הורדה</button></span></div>
+      <div class="devlog slLog"></div><div class="devnote">לחיצה על שורה קופצת לרגע הזה בסרטון.</div>`;
+  }
   const d = document.createElement('div');
   d.className = 'msg bot devmsg';
   d.innerHTML = html;
   $('messages').appendChild(d); $('messages').scrollTop = 1e9;
+  if (out.log && out.log.length){
+    const box = d.querySelector('.slLog');
+    renderSearchLog(box, out, true);
+    d.querySelector('.slChanges').addEventListener('change', e => renderSearchLog(box, out, e.target.checked));
+    box.addEventListener('click', e => { const l = e.target.closest('.logl'); if (l) seekTo(+l.dataset.t); });
+    d.querySelector('.slDownload').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([out.log.map(f => JSON.stringify({ rule: out.rule.label, ...f })).join('\n') + '\n'], { type: 'application/x-ndjson' }));
+      a.download = `search_log_${(state.videoName || 'video').replace(/[^\w.-]+/g, '_')}.jsonl`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+  }
 }
 
 const LOG_MAX = 400;
@@ -2218,38 +2238,72 @@ function logLine(cls, html){
 $('devPause').addEventListener('click', e => { dev.paused = !dev.paused; e.target.textContent = dev.paused ? 'המשך' : 'השהיה'; });
 $('devClear').addEventListener('click', () => { dev.lines = 0; dev.prev = {}; $('devLog').innerHTML = ''; });
 
-// one frame -> log lines: what the models saw (with probabilities), then each rule: passed or which check failed
+// log lines, shared by the live log and the log of a recorded-video search
+function seenText(persons, objects, below){
+  // persons: [id, conf, left wrist conf, right wrist conf]; objects / below: [cls, conf]
+  const pose = persons.map(([id, c, l, r]) => `אדם ${esc(id)} ${c != null ? (+c).toFixed(2) : '?'} (ידיים ${(+l).toFixed(2)}/${(+r).toFixed(2)})`).join(', ') || 'אין אנשים';
+  const det = objects.map(([c, v]) => `${esc(OBJ_HE[c] || c)} ${(+v).toFixed(2)}`).join(', ') || 'כלום';
+  const low = (below || []).length ? ` · מתחת לסף: ${below.map(([c, v]) => `${esc(OBJ_HE[c] || c)} ${(+v).toFixed(2)}`).join(', ')}` : '';
+  return `שלד: ${pose} · גלאים: ${det}${low}`;
+}
+function ruleText(label, checksByKey, progress){
+  const keys = Object.entries(checksByKey || {});
+  let ok = false, line;
+  if (!keys.length) line = '<b>אין את מי לבדוק</b>';
+  else line = keys.map(([k, checks]) => {
+    const who = /^o/.test(k) ? 'חפץ ' + esc(k.slice(1)) : k === 'all' ? '' : 'אדם ' + esc(k);
+    const failed = checks.filter(c => !c[3] && c[0] !== 'rule');
+    const shown = checks.filter(c => c[0] !== 'rule' && (c[2] || /conf/.test(c[0]) || typeof c[1] === 'number'));
+    const vals = shown.map(c => `${esc(heCheck(c[0]))} ${fmtV(c[1])}${c[2] ? ` <span class="ltrv">(${esc(c[2])})</span>` : ''}`).join(', ');
+    if (!failed.length) ok = true;
+    return (who ? who + ': ' : '') + (failed.length ? `✗ נכשל: <b>${failed.map(c => esc(heCheck(c[0]))).join(', ')}</b>` : '✓ עבר') + (vals ? ` · ${vals}` : '');
+  }).join(' | ');
+  const text = `כלל "${esc(label)}" ${Math.round((progress || 0) * 100)}%: ${line}`;
+  return { cls: ok ? 'pass' : 'fail', text, sig: text.replace(/\d+(\.\d+)?/g, '') };
+}
+
+// one live frame -> log lines: what the models saw (with probabilities), then each rule: passed or which check failed
 function renderDev(out){
   if (!dev.on || !live.rules.length) return;
   const onlyChanges = $('devChanges').checked;
-  const pose = out.persons.map(p => `אדם ${esc(p.id)} ${p.conf != null ? (+p.conf).toFixed(2) : '?'} (ידיים ${(+p.kpts[9][2]).toFixed(2)}/${(+p.kpts[10][2]).toFixed(2)})`).join(', ') || 'אין אנשים';
-  const det = out.objects.map(o => `${esc(OBJ_HE[o.cls] || o.cls)} ${(+o.conf).toFixed(2)}`).join(', ') || 'כלום';
-  const seen = `שלד: ${pose} · גלאים: ${det}`;
+  const seen = seenText(out.persons.map(p => [p.id, p.conf, p.kpts[9][2], p.kpts[10][2]]), out.objects.map(o => [o.cls, o.conf]));
   if (!onlyChanges || seen.replace(/\d\.\d+/g, '') !== (dev.prev.seen || '').replace(/\d\.\d+/g, '')) logLine('see', seen);
   dev.prev.seen = seen;
   const trace = out.trace || {};
   live.rules.forEach(r => {
-    const keys = Object.entries(trace[r.id] || {});
-    const p = Math.round((live.progress[r.id] || 0) * 100);
-    let line, ok = false;
-    if (!keys.length) line = `<b>אין את מי לבדוק</b>`;
-    else {
-      const parts = keys.map(([k, checks]) => {
-        const who = /^o/.test(k) ? 'חפץ ' + esc(k.slice(1)) : k === 'all' ? '' : 'אדם ' + esc(k);
-        const failed = checks.filter(c => !c[3] && c[0] !== 'rule');
-        const shown = checks.filter(c => c[0] !== 'rule' && (c[2] || /conf/.test(c[0]) || typeof c[1] === 'number'));
-        const vals = shown.map(c => `${esc(heCheck(c[0]))} ${fmtV(c[1])}${c[2] ? ` <span class="ltrv">(${esc(c[2])})</span>` : ''}`).join(', ');
-        if (!failed.length) ok = true;
-        return (who ? who + ': ' : '') + (failed.length ? `✗ נכשל: <b>${failed.map(c => esc(heCheck(c[0]))).join(', ')}</b>` : '✓ עבר') + (vals ? ` · ${vals}` : '');
-      });
-      line = parts.join(' | ');
-    }
-    const text = `כלל "${esc(r.label || r.description)}" ${p}%: ${line}`;
-    const sig = text.replace(/\d+(\.\d+)?/g, '');
-    if (!onlyChanges || sig !== dev.prev[r.id]) logLine(ok ? 'pass' : 'fail', text);
-    dev.prev[r.id] = sig;
+    const t = ruleText(r.label || r.description, trace[r.id], live.progress[r.id]);
+    if (!onlyChanges || t.sig !== dev.prev[r.id]) logLine(t.cls, t.text);
+    dev.prev[r.id] = t.sig;
   });
 }
+$('devDownload').addEventListener('click', async () => {
+  try {
+    const r = await fetch(API + '/live/log');
+    if (!r.ok) { logLine('set', 'עוד אין קובץ לוג: מתחילים לשדר עם כלל.'); return; }
+    const name = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'live_log.jsonl';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch { logLine('set', 'ההורדה נכשלה: השרת לא ענה.'); }
+});
+
+// the log of an action search in a recorded video: the same lines, with the video's time; a click jumps there
+function renderSearchLog(box, out, onlyChanges){
+  const prev = {}, rows = [];
+  out.log.forEach(f => {
+    const ts = `<span class="ts">${fmt(f.t)}</span>`;
+    const seen = seenText(f.persons, f.objects, f.below);
+    if (!onlyChanges || seen.replace(/\d\.\d+/g, '') !== (prev.seen || '').replace(/\d\.\d+/g, ''))
+      rows.push(`<div class="logl see" data-t="${f.t}">${ts}${seen}</div>`);
+    prev.seen = seen;
+    const r = ruleText(out.rule.label, f.checks, f.progress);
+    if (!onlyChanges || r.sig !== prev.rule) rows.push(`<div class="logl ${r.cls}" data-t="${f.t}">${ts}${r.text}</div>`);
+    prev.rule = r.sig;
+    if (f.alert) rows.push(`<div class="logl alert" data-t="${f.t}">${ts}⚠ נמצא: ${esc(out.rule.label)}</div>`);
+  });
+  box.innerHTML = rows.join('') || '<span class="rhint">אין שורות.</span>';
+}
+
 function devAlert(a, out){
   if (!dev.on) return;
   logLine('alert', `⚠ התרעה: ${esc(a.label || a.description)}` + (a.person != null ? ` (אדם ${esc(a.person)})` : ''));
