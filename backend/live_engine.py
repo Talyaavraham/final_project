@@ -12,6 +12,7 @@ Env:
     LIVE_EXTRA=security.pt          extra detectors (gun / knife / fire / smoke); default: security.pt if present
     LIVE_CONF=0.25  LIVE_IMGSZ=640  LIVE_DEVICE=0 (GPU) / cpu
 """
+import json
 import os
 import threading
 import time
@@ -35,6 +36,11 @@ else:
     _default_extra = ""
 EXTRA_MODELS = [m.strip() for m in os.environ.get("LIVE_EXTRA", _default_extra).split(",") if m.strip()]
 CONF = float(os.environ.get("LIVE_CONF", "0.25"))
+# Decision log: one JSON line per frame that has rules, with every model's confidences and every check of every
+# rule (passed or not), and one line per rule added with how the sentence was understood. LIVE_LOG=0 turns it off.
+# Read it with: python live/explain_log.py   (the newest log)
+LOG = os.environ.get("LIVE_LOG", "1") != "0"
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "logs")
 IMGSZ = int(os.environ.get("LIVE_IMGSZ", "640"))
 DEVICE = os.environ.get("LIVE_DEVICE") or None
 # CPU threads for PyTorch. The YOLO library sets min(8, cores - 1) when it starts a predictor. On Maya's laptop
@@ -67,7 +73,24 @@ class LiveEngine:
         self.detectors, self.only = [], []
         self.error = None
         self.rules = []
-        self.evaluator = alert_rules.Evaluator()
+        self.evaluator = alert_rules.Evaluator(trace=LOG)
+        self.log_file = None
+        self.frame_no = 0
+
+    # ------------------------------------------------------------ decision log
+    def _log(self, record):
+        if not LOG:
+            return
+        try:
+            if self.log_file is None:
+                os.makedirs(LOG_DIR, exist_ok=True)
+                name = time.strftime("live_%Y-%m-%d_%H-%M-%S.jsonl")
+                self.log_file = open(os.path.join(LOG_DIR, name), "a", encoding="utf-8")
+                print(f"[live] decision log: {os.path.join(LOG_DIR, name)}", flush=True)
+            self.log_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self.log_file.flush()
+        except OSError as e:          # a full disk must not stop the camera
+            print(f"[live] decision log not written: {e}", flush=True)
 
     # ------------------------------------------------------------ models
     def load(self):
@@ -104,6 +127,9 @@ class LiveEngine:
                 if key(r) == key(rule):
                     return r, False
             self.rules.append(rule)
+        self._log({"type": "rule", "time": time.strftime("%H:%M:%S"), "id": rule["id"], "text": rule["text"],
+                   "label": rule["label"], "kind": rule["kind"], "object": rule["object"],
+                   "duration": rule["duration"], "source": rule["source"], "why": rule.get("why")})
         print(f"[live] rule: {rule['label']}  kind={rule['kind']} object={rule['object'] or '-'} "
               f"hands={rule.get('hands', 0)} duration={rule['duration']}s  by={rule['source']}  <- \"{rule['text']}\"", flush=True)
         return rule, True
@@ -118,6 +144,19 @@ class LiveEngine:
         with self.rules_lock:
             return list(self.rules)
 
+
+    def frame_record(self, rules, persons, objects, alerts, progress, now):
+        """one line of the decision log: what each model saw, with its confidence, and every check of every rule."""
+        return {"type": "frame", "n": self.frame_no, "t": round(now - self.evaluator.start, 2) if self.evaluator.start is not None else 0.0,
+                "detector_min_conf": CONF, "keypoint_min_conf": alert_rules.KPT_CONF,
+                "persons": [{"id": p["id"], "conf": p.get("conf"),
+                             "wrists": [p["kpts"][alert_rules.L_WRIST][2], p["kpts"][alert_rules.R_WRIST][2]]}
+                            for p in persons],
+                "objects": [{"cls": o["cls"], "conf": o["conf"]} for o in objects],
+                "rules": {r["id"]: {"label": r["label"], "progress": progress.get(r["id"], 0.0),
+                                    "checks": self.evaluator.trace.get(r["id"], {})} for r in rules},
+                "alerts": [{"rule": a["rule"], "label": a["label"], "person": a["person"]} for a in alerts]}
+
     # ------------------------------------------------------------ frames
     def start_stream(self):
         """a new camera / connection: new track ids, no timing left over."""
@@ -126,6 +165,14 @@ class LiveEngine:
                 for tracker in getattr(getattr(self.pose, "predictor", None), "trackers", None) or []:
                     tracker.reset()
             self.evaluator.reset()
+            if self.log_file is not None:     # a new camera / connection: a new log file
+                self.log_file.close()
+                self.log_file = None
+            self.frame_no = 0
+            for r in self.list_rules():       # the rules that are on, at the top of the new file
+                self._log({"type": "rule", "time": time.strftime("%H:%M:%S"), "id": r["id"], "text": r["text"],
+                           "label": r["label"], "kind": r["kind"], "object": r["object"],
+                           "duration": r["duration"], "source": r["source"], "why": r.get("why")})
 
     def perceive(self, frame, wanted=None, conf=None):
         """One frame -> (persons, objects). The pose model tracks people across
@@ -164,7 +211,11 @@ class LiveEngine:
             rules = self.list_rules()
             wanted = set().union(*(alert_rules.rule_objects(x) for x in rules)) if rules else set()
             persons, objects = self.perceive(frame, wanted)
-            alerts, progress = self.evaluator.step(rules, persons, objects, time.monotonic())
+            now = time.monotonic()
+            alerts, progress = self.evaluator.step(rules, persons, objects, now)
+            self.frame_no += 1
+            if rules:
+                self._log(self.frame_record(rules, persons, objects, alerts, progress, now))
         for a in alerts:   # visible in the server window, for debugging
             print(f"[live] ALERT: {a['label']}  (rule {a['rule']}, person {a['person']})", flush=True)
         h, w = frame.shape[:2]
@@ -176,11 +227,13 @@ def _people(r):
     if r.keypoints is None or r.boxes is None or len(r.boxes) == 0:
         return []
     ids = r.boxes.id.int().tolist() if r.boxes.id is not None else [-1] * len(r.boxes)
+    confs = r.boxes.conf.tolist() if r.boxes.conf is not None else [None] * len(r.boxes)
     xy = r.keypoints.xy.cpu().numpy()
     kc = r.keypoints.conf.cpu().numpy() if r.keypoints.conf is not None else np.ones(xy.shape[:2])
     out = []
     for i, box in enumerate(r.boxes.xyxy.tolist()):
-        out.append({"id": ids[i], "box": [round(v, 1) for v in box],
+        out.append({"id": ids[i], "conf": None if confs[i] is None else round(float(confs[i]), 3),
+                    "box": [round(v, 1) for v in box],
                     "kpts": [[round(float(x), 1), round(float(y), 1), round(float(c), 3)]
                              for (x, y), c in zip(xy[i], kc[i])]})
     return out

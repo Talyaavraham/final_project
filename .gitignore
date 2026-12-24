@@ -37,3 +37,5 @@ backend/nlu/.cache/
 # live mode: our own videos and the perception cache (big, local); labels.json and results are kept
 backend/live/data/videos/
 backend/live/data/perception/
+# live mode: decision logs, one file per camera connection (python live/explain_log.py reads them)
+backend/live/logs/

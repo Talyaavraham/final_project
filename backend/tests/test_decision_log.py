@@ -1,0 +1,81 @@
+"""The decision log: why a sentence became its rule, and why each rule fired or did not, frame by frame."""
+import json
+import os
+import sys
+
+import pytest
+
+import alert_rules as ar
+from tests.test_alert_rules import at, moving, person, knife
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "live"))
+
+
+def test_every_rule_says_how_its_sentence_was_understood():
+    r = ar.parse("מישהו רץ עם אקדח")
+    assert r["rule"]["why"]["decided"].startswith("keywords")         # run: the keywords decide
+    assert r["rule"]["why"]["keywords"] == {"kind": "run", "object": "gun", "hands": 0}
+    r = ar.parse("מישהו מחזיק סכין")
+    why = r["rule"]["why"]
+    assert why["keywords"]["kind"] == "hold"
+    if why["model"]:                                                    # a trained language model is in the repo
+        assert 0 <= why["model"]["kind_p"] <= 1 and why["thresholds"]["sure"] > 0
+    assert ar.parse("מה השעה")["why"]["decided"]                        # not understood: still says why
+
+
+def test_trace_is_off_unless_asked():
+    ev = ar.Evaluator()
+    rule = ar.make_rule("x", "hold", "knife")
+    ev.step([rule], [person(250)], knife(250), 0.0)
+    assert ev.trace == {}
+
+
+def test_hold_trace_names_each_building_block():
+    ev = ar.Evaluator(trace=True)
+    rule = ar.make_rule("x", "hold", "knife")
+    ev.step([rule], [person(250)], knife(250), 0.0)
+    checks = {c[0]: c for c in ev.trace[rule["id"]]["1"]}
+    assert checks["knife seen (detector conf)"][1] == 0.5
+    assert checks["left wrist seen (keypoint conf)"][3] is True
+    assert any(name.startswith("left wrist on knife") and c[3] for name, c in checks.items())
+    assert checks["rule"][3] is True
+    ev = ar.Evaluator(trace=True)
+    ev.step([rule], [person(250)], [], 0.0)                            # no knife: the failing check is named
+    checks = {c[0]: c for c in ev.trace[rule["id"]]["1"]}
+    assert checks["knife seen (detector conf)"][3] is False and checks["rule"][3] is False
+
+
+def test_run_trace_gives_the_speed_and_its_threshold():
+    ev, rule, t = ar.Evaluator(trace=True), ar.make_rule("x", "run", ""), 0.0
+    for persons, objs in moving(2.0, seconds=1.6, dt=0.2):
+        ev.step([rule], persons, objs, t)
+        t += 0.2
+    speed = ev.trace[rule["id"]]["1"][0]
+    assert speed[0] == "speed (body heights / s)" and abs(speed[1] - 2.0) < 0.05 and speed[2] == f">= {ar.RUN_SPEED}"
+
+
+def test_live_log_and_its_explanation(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("cv2")
+    import live_engine
+    import explain_log
+    monkeypatch.setattr(live_engine, "LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(live_engine, "LOG", True)
+    eng = live_engine.LiveEngine()
+    eng.evaluator = ar.Evaluator(trace=True)
+    run = eng.add_rule(ar.parse("מישהו רץ")["rule"])[0]
+    hold = eng.add_rule(ar.parse("מישהו מחזיק סכין")["rule"])[0]
+    t = 0.0
+    for persons, objs in moving(2.0, seconds=3.0, dt=0.2):
+        alerts, progress = eng.evaluator.step([run, hold], persons, objs, t)
+        eng.frame_no += 1
+        eng._log(eng.frame_record([run, hold], persons, objs, alerts, progress, t))
+        t += 0.2
+    eng.log_file.close()
+    path = next(tmp_path.iterdir())
+    lines = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+    assert [l["type"] for l in lines[:2]] == ["rule", "rule"] and lines[0]["why"]["decided"]
+    assert any(l["type"] == "frame" and l["alerts"] for l in lines)
+    explain_log.explain(str(path))
+    out = capsys.readouterr().out
+    assert "1 alert(s)" in out and "speed (body heights / s)" in out          # the run rule fired, with why
+    assert "no alert" in out and "knife seen" in out                          # the knife rule did not, with why

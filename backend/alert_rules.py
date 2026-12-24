@@ -386,43 +386,60 @@ def understand(text, classes=None):
     u = _understand(text, classes)
     if u["kind"] in NEEDS_OBJECT and u["kind"] != "snatch" and not u["object"]:      # snatch: a bag by default
         return {"kind": "none", "object": "", "hands": 0, "source": u["source"], "confidence": u["confidence"],
-                "missing": "object"}
+                "missing": "object", "why": u.get("why")}
     return u
 
 
 def _understand(text, classes=None):
+    """-> {"kind", "object", "hands", "source", "confidence", "why"}. "why" records what each part saw and
+    which one decided, so a rule can be traced back: the keyword parser's reading, the language model's
+    probabilities, the thresholds used, and a short reason code."""
     kw = parse_rules(text, classes)
     k = {"kind": kw["kind"], "object": kw["object"], "hands": kw.get("hands", 0)} if kw else None
+    why = {"keywords": k, "model": None, "thresholds": None, "decided": ""}
+
+    def done(d, decided):
+        why["decided"] = decided
+        return {**d, "why": why}
+
     if k and k["kind"] in OPTIONAL_OBJECT:      # kinds the language model was never trained on: the keywords decide
-        return {**k, "source": "rules", "confidence": None}
+        return done({**k, "source": "rules", "confidence": None}, "keywords: a kind only the keywords know")
     m = _nlu()
     if m is None:
-        return {**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None}
+        return done({**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None},
+                    "keywords: no language model loaded")
     p = m.predict(text)
     encoder = getattr(m, "encoder_name", None)
     sure, override, sure_obj = thresholds(encoder)
+    why["model"] = {"encoder": encoder or "hash", "kind": p["kind"], "kind_p": round(float(p["kind_p"]), 3),
+                    "object": p.get("object", ""), "object_p": round(float(p.get("object_p", 0)), 3),
+                    "hands": int(p.get("hands") or 0)}
+    why["thresholds"] = {"sure": sure, "override": override, "object": sure_obj}
     mk = {"kind": p["kind"], "object": p["object"] if p["kind"] in NEEDS_OBJECT and p["object_p"] >= sure_obj else "",
           "hands": p["hands"] if p["kind"] == "hands_up" else 0}
     conf = round(p["kind_p"], 2)
     if k is None:
         if mk["kind"] == "snatch" and not mk["object"] and SNATCH_NEEDS_OBJECT and encoder not in (None, "hash"):
             # "חטיפה של ילד", "גונב מהמדף": without this, a snatch with no object becomes "snatches a bag"
-            return {"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf,
-                    "missing": "object"}
+            return done({"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf,
+                         "missing": "object"}, "model: a snatch with no object it is sure of")
         if p["kind_p"] >= sure:
-            return {**mk, "source": "model", "confidence": conf}
-        return {"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf}
+            return done({**mk, "source": "model", "confidence": conf}, "model: no keyword reading, model sure enough")
+        return done({"kind": "none", "object": "", "hands": 0, "source": "model", "confidence": conf},
+                    "nobody: no keyword reading, model not sure enough")
     if mk["kind"] == "none" and k["kind"] != "none" and partial_words(text):
         # "שני אנשים הולכים מכות": the keywords have a rule for part of it and the rest is something no rule
         # sees. The model's "nothing here" does not cancel it: parse() names what is left out and asks first.
-        return {**k, "source": "rules", "confidence": conf}
+        return done({**k, "source": "rules", "confidence": conf}, "keywords: partial request, model's 'none' ignored")
     if k["kind"] == mk["kind"] or p["kind_p"] >= override:
         kind = mk["kind"]
         obj = (k["object"] or mk["object"]) if kind in NEEDS_OBJECT else ""
         hands = mk["hands"] if kind == "hands_up" else 0
-        return {"kind": kind, "object": obj, "hands": hands,
-                "source": "model+rules" if k["kind"] == mk["kind"] else "model", "confidence": conf}
-    return {**k, "source": "rules", "confidence": conf}
+        agree = k["kind"] == mk["kind"]
+        return done({"kind": kind, "object": obj, "hands": hands,
+                     "source": "model+rules" if agree else "model", "confidence": conf},
+                    "both agree" if agree else "model: overrules the keywords (above the override threshold)")
+    return done({**k, "source": "rules", "confidence": conf}, "keywords: model disagrees but is below override")
 
 
 # Parts of a request that no rule can see (2026-11-29, from the Sheet of sentences people wrote: "משהו רץ עם
@@ -481,6 +498,14 @@ def parse(text: str, classes=None) -> dict:
     classes = list(classes or DEFAULT_CLASSES)
     he = is_hebrew(text)
     u = understand(text, classes)
+    out = _parse(text, classes, he, u)
+    out["why"] = u.get("why")
+    if out.get("rule"):
+        out["rule"]["why"] = u.get("why")
+    return out
+
+
+def _parse(text, classes, he, u):
     if u.get("missing") == "object":
         return {"rule": None, "source": u["source"], "reason":
                 "הבנתי שמדובר בחפץ, אבל זה לא חפץ שהגלאי מכיר" if he else
@@ -614,7 +639,8 @@ class ObjectTracker:
 class Evaluator:
     """Keeps the timing state between frames. One per live stream."""
 
-    def __init__(self):
+    def __init__(self, trace=False):
+        self.trace_on = trace  # keep, per frame, every check of every rule and its values (self.trace)
         self.reset()
 
     def reset(self):
@@ -632,6 +658,14 @@ class Evaluator:
         self.objects = ObjectTracker()
         self.state = {}        # (rule id, key) -> [first, last] time the condition was on
         self.fired = {}        # rule id -> last alert time
+        self.trace = {}        # last frame: rule id -> {key: [[check, value, need, passed], ...]}
+        self._rid = None
+
+    def _note(self, key, checks):
+        """record why a rule's condition is on or off for one key (person / object / "all") in this frame."""
+        if self.trace_on:
+            self.trace.setdefault(self._rid, {})[str(key)] = [
+                [name, round(v, 3) if isinstance(v, float) else v, need, bool(ok)] for name, v, need, ok in checks]
 
     @property
     def gap(self):
@@ -695,9 +729,12 @@ class Evaluator:
         if k == "object":
             classes = FIRE_CHOICES.get(cls, {cls})
             hits = [o for o in objects if o["cls"] in classes]
+            self._note("all", [[f"{cls} seen (detector conf)", max((o["conf"] for o in hits), default=0.0), "", hits]])
             return {"all": hits[0]["box"]} if hits else {}
         if k == "person":
-            return {"all": None} if len(persons) >= rule["min_people"] else {}
+            n = len(persons)
+            self._note("all", [["people seen", n, f">= {rule['min_people']}", n >= rule["min_people"]]])
+            return {"all": None} if n >= rule["min_people"] else {}
         if k == "ignite":
             return self._ignite(objects, FIRE_CHOICES.get(cls or "fire_or_smoke", FIRE))
         if k == "snatch":
@@ -715,8 +752,28 @@ class Evaluator:
                 on = any(self._held(pid, w, cls, now) and _raised(p, w) for w in (L_WRIST, R_WRIST))
             else:   # hands_up: one or both wrists above the shoulders
                 on = _raised(p, L_WRIST) + _raised(p, R_WRIST) >= (rule.get("hands") or 2)
+            if self.trace_on:
+                self._note(pid, self._person_checks(k, cls, p, pid, objects, now, rule) + [["rule", on, "", on]])
             if on:
                 out[pid] = p["box"]
+        return out
+
+    def _person_checks(self, k, cls, p, pid, objects, now, rule):
+        """the building blocks of hold / raise_object / hands_up for one person, with their values."""
+        out = [["person box (detector conf)", p.get("conf", 0.0), "", True]]
+        for name, w in (("left wrist", L_WRIST), ("right wrist", R_WRIST)):
+            out.append([f"{name} seen (keypoint conf)", float(p["kpts"][w][2]), f">= {KPT_CONF}", _kp(p, w) is not None])
+        if k in ("hold", "raise_object"):
+            seen = [o["conf"] for o in objects if o["cls"] == cls]
+            out.append([f"{cls} seen (detector conf)", max(seen, default=0.0), "", bool(seen)])
+            for name, w in (("left wrist", L_WRIST), ("right wrist", R_WRIST)):
+                out.append([f"{name} on {cls} (last {self.memory:.1f}s)", self._held(pid, w, cls, now), "", self._held(pid, w, cls, now)])
+        if k in ("raise_object", "hands_up"):
+            for name, w in (("left wrist", L_WRIST), ("right wrist", R_WRIST)):
+                out.append([f"{name} above shoulder", _raised(p, w), "", _raised(p, w)])
+        if k == "hands_up":
+            n = _raised(p, L_WRIST) + _raised(p, R_WRIST)
+            out.append(["hands raised", n, f">= {rule.get('hands') or 2}", n >= (rule.get("hands") or 2)])
         return out
 
     def _box_at(self, pid, t):
@@ -737,9 +794,15 @@ class Evaluator:
             pid = _pid(p, i)
             t0, b0 = self._box_at(pid, now - RUN_WINDOW)
             if t0 is None or now - t0 < 0.4:
+                self._note(pid, [["seconds of track history", 0.0 if t0 is None else now - t0, ">= 0.4", False]])
                 continue
             speed = _dist(_center(b0), _center(p["box"])) / _height(p) / (now - t0)
-            if speed >= RUN_SPEED and self._holding(pid, cls, now):
+            holding = self._holding(pid, cls, now)
+            checks = [["speed (body heights / s)", speed, f">= {RUN_SPEED}", speed >= RUN_SPEED]]
+            if cls:
+                checks.append([f"wrist on {cls}", holding, "", holding])
+            self._note(pid, checks)
+            if speed >= RUN_SPEED and holding:
                 out[pid] = p["box"]
         return out
 
@@ -750,10 +813,13 @@ class Evaluator:
         ids = [(_pid(p, i), p) for i, p in enumerate(persons)]
         for a, pa in ids:
             if not self._holding(a, cls, now):
+                self._note(a, [[f"wrist on {cls}", False, "", False]])
                 continue
             ta, ba = self._box_at(a, now - APPROACH_WINDOW)
             if ta is None:
+                self._note(a, [[f"track history {APPROACH_WINDOW}s back", False, "", False]])
                 continue
+            best = None
             for b, pb in ids:
                 if b == a:
                     continue
@@ -765,9 +831,22 @@ class Evaluator:
                 now_d = _dist(_center(pa["box"]), _center(pb["box"])) / h
                 a_moved = _dist(_center(ba), _center(pa["box"]))
                 b_moved = _dist(_center(bb), _center(pb["box"]))
+                checks = [["other person", b, "", True],
+                          ["distance drop (heights)", before - now_d, f">= {APPROACH_DROP}", before - now_d >= APPROACH_DROP],
+                          ["distance now (heights)", now_d, f"<= {APPROACH_NEAR}", now_d <= APPROACH_NEAR],
+                          ["moved more than the other", a_moved > b_moved, "", a_moved > b_moved]]
+                if cls:
+                    checks.append([f"wrist on {cls}", True, "", True])
+                if best is None or before - now_d > best[0]:
+                    best = (before - now_d, checks)
                 if before - now_d >= APPROACH_DROP and now_d <= APPROACH_NEAR and a_moved > b_moved:
                     out[a] = pa["box"]
+                    best = (float("inf"), checks)
                     break
+            if best:
+                self._note(a, best[1])
+            elif len(ids) < 2:
+                self._note(a, [["another person in view", False, "", False]])
         return out
 
     def _ignite(self, objects, classes=FIRE):
@@ -780,6 +859,8 @@ class Evaluator:
                 continue
             t = self.objects.tracks.get(o["tid"])
             if not t or t["first"] - self.start < STREAM_SETTLE:
+                self._note(f"o{o['tid']}", [[f"{o['cls']} seen (detector conf)", o["conf"], "", True],
+                                            ["appeared after the stream settled", False, f">= {STREAM_SETTLE}s", False]])
                 continue
             fb = t["first_box"]
             for pid, hist in self.history.items():
@@ -787,6 +868,9 @@ class Evaluator:
                        for ht, hb in hist):
                     out[f"o{o['tid']}"] = o["box"]
                     break
+            self._note(f"o{o['tid']}", [[f"{o['cls']} seen (detector conf)", o["conf"], "", True],
+                                        ["appeared after the stream settled", t["first"] - self.start >= STREAM_SETTLE, "", True],
+                                        ["a person was at that spot", f"o{o['tid']}" in out, "", f"o{o['tid']}" in out]])
         return out
 
     def _snatch(self, cls, persons, objects, now):
@@ -805,7 +889,12 @@ class Evaluator:
                 start, owner, left = self.taken_at[(tid, pid)]
                 if owner == pid or (owner is None and not left):
                     continue
-                if _dist(_center(start), _center(o["box"])) >= SNATCH_MOVE * _height(by_id[pid]):
+                moved = _dist(_center(start), _center(o["box"])) / _height(by_id[pid])
+                self._note(f"o{tid}", [[f"{cls} seen (detector conf)", o["conf"], "", True],
+                                       ["taken by", pid, "", True],
+                                       ["not theirs (owner)", owner if owner is not None else "left alone", "", True],
+                                       ["moved since taken (heights)", moved, f">= {SNATCH_MOVE}", moved >= SNATCH_MOVE]])
+                if moved >= SNATCH_MOVE:
                     out[f"o{tid}"] = o["box"]
         return out
 
@@ -830,8 +919,10 @@ class Evaluator:
                     self.taken_at[key] = (box, self.owner(key[0]), self.alone_time.get(key[0], 0.0) >= OWN_TIME)
         self.taken_at = {k: v for k, v in self.taken_at.items() if k in self.otouch}
         alerts, progress = [], {}
+        self.trace = {}
         for r in rules:
             best = 0.0
+            self._rid = r["id"]
             for key, box in self.conditions(r, persons, objects, now).items():
                 sk = (r["id"], key)
                 st = self.state.get(sk)
