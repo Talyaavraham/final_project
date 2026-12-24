@@ -380,6 +380,26 @@ def add_live_rule(req: RuleRequest):
     return out
 
 
+class SettingsRequest(BaseModel):
+    values: dict              # {name: value}; a value of null puts that setting back to its default
+
+
+@app.get("/live/settings")
+def live_settings():
+    """developer mode: the thresholds that can be changed while the camera runs."""
+    import live_engine
+    return {"settings": live_engine.get_settings()}
+
+
+@app.post("/live/settings")
+def change_live_settings(req: SettingsRequest):
+    import live_engine
+    try:
+        return {"settings": live.change_settings(req.values)}
+    except KeyError as e:
+        raise HTTPException(400, f"no such setting: {e}")
+
+
 @app.get("/live/rules")
 def list_live_rules():
     return {"rules": live.list_rules()}

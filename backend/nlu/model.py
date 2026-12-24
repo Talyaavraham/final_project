@@ -9,6 +9,7 @@ Two model files, the first that loads is used (MODELS):
 NLU_MODEL=<file> forces one file.
 """
 import os
+import threading
 
 import numpy as np
 
@@ -53,11 +54,17 @@ class NluModel:
 
 
 _cache = {}
+_load_lock = threading.Lock()     # two requests at server start must not see a half-loaded (None) model
 
 
 def load(path=DEFAULT_PATH):
     """the model, or None when there is no trained model file (or none can load).
     path=None: the first of MODELS that loads, so a computer without the e5 encoder gets the letters model."""
+    with _load_lock:
+        return _load(path)
+
+
+def _load(path):
     if path not in _cache:
         _cache[path] = None
         for p in ([path] if path else MODELS):

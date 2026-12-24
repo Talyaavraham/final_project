@@ -349,6 +349,27 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
 .rpill > .ic{width:15px;height:15px;color:var(--accent-ink)}
 .rpill i{position:absolute;right:0;bottom:0;height:3px;width:0;background:var(--accent-2);transition:width .25s}
 .rpill.hot{border-color:var(--danger)}
+/* developer mode */
+.devtoggle{margin-top:14px;font-size:.82rem}
+.devtoggle.on{background:var(--accent-soft);border-color:var(--accent)}
+.devpanel{margin-top:10px;border:1px solid var(--border-2);border-radius:12px;background:var(--panel-2);padding:12px 14px;font-size:.82rem}
+.devsec{padding:8px 0;border-bottom:1px solid var(--border)}
+.devsec:last-of-type{border-bottom:none}
+.devhead{display:flex;justify-content:space-between;align-items:center;color:var(--text);font-weight:600;margin-bottom:6px}
+.btn.small{padding:3px 10px;font-size:.75rem}
+.devset{display:grid;grid-template-columns:1fr 150px 52px;gap:8px;align-items:center;margin:4px 0;color:var(--text-dim)}
+.devset input{width:100%}
+.devset b{font-variant-numeric:tabular-nums;color:var(--text);text-align:left;direction:ltr}
+.devset.changed b{color:var(--accent-2)}
+.devnote{color:var(--text-faint);font-size:.75rem;margin-top:6px}
+.devnote code,.devpanel code{direction:ltr;unicode-bidi:isolate}
+.devrule{margin:6px 0 10px}
+.devrule .why{color:var(--text-faint);font-size:.75rem}
+.devkey{margin:3px 0 0;padding-inline-start:10px;border-inline-start:2px solid var(--border-2)}
+.chk{display:block;font-variant-numeric:tabular-nums}
+.chk.ok{color:var(--text)} .chk.no{color:var(--danger-ink)}
+.chk .need{color:var(--text-faint)}
+.ltrv{direction:ltr;unicode-bidi:isolate}
 .rpill.hot i{background:var(--danger)}
 .rpill.hot > .ic{color:var(--danger-ink)}
 .alertcard{display:flex;gap:12px;align-items:center;background:var(--danger-soft);border:1px solid rgba(239,68,68,.45);border-radius:12px;padding:8px;margin-bottom:8px;cursor:pointer;transition:background .15s}
@@ -552,6 +573,18 @@ kbd{font-family:inherit;font-size:.68rem;background:var(--card);border-radius:4p
       <div class="livestatus" id="liveMeta"></div>
       <div class="ruleshead">מתריעה כש…</div>
       <div id="rulesList"></div>
+      <button class="btn devtoggle" id="devToggle" title="מה כל מודל רואה, למה כל כלל עובר או נכשל, ושינוי ספים"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>מצב מפתח</button>
+      <div class="devpanel" id="devPanel" hidden>
+        <div class="devsec">
+          <div class="devhead">ספים <button class="btn small" id="devReset">איפוס לברירת המחדל</button></div>
+          <div id="devSettings"></div>
+          <div class="devnote">שינוי נשמר עד שמפעילים את השרת מחדש, וכל שינוי נרשם ביומן ההחלטות.</div>
+        </div>
+        <div class="devsec"><div class="devhead">מה המודלים רואים עכשיו</div><div id="devSeen"></div></div>
+        <div class="devsec"><div class="devhead">הכללים: למה עובר או נכשל</div><div id="devRules"></div></div>
+        <div class="devsec"><div class="devhead">התרעות אחרונות, ולמה</div><div id="devAlerts"><span class="rhint">עוד אין.</span></div></div>
+        <div class="devnote">היומן המלא נשמר ב-<code>backend/live/logs</code>. לקריאה: <code>python live/explain_log.py</code></div>
+      </div>
     </div>
 
     <div class="pagehead label-only">
@@ -1853,7 +1886,8 @@ function onResult(out){
             `${live.fps.toFixed(1)} fps · ${out.ms} ms per frame`);
   drawLive();
   renderRuleProgress();
-  (out.alerts || []).forEach(a => onAlert(a, out));
+  (out.alerts || []).forEach(a => { onAlert(a, out); devAlert(a, out); });
+  renderDev(out);
 }
 
 /* ---------- drawing ---------- */
@@ -2030,6 +2064,114 @@ function renderRuleProgress(){
     el.classList.toggle('hot', p >= 1);
   });
 }
+
+/* ---------- developer mode: thresholds, what each model sees, why each rule passes or fails ---------- */
+const dev = { on: false, settings: [], lastDraw: 0, alerts: [] };
+try { dev.on = localStorage.getItem('devMode') === '1'; } catch {}
+const fmtV = v => typeof v === 'boolean' ? (v ? 'כן' : 'לא') : typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(2)) : esc(v);
+// the server names its checks in English (they are the same in the log file); shown here in Hebrew
+const objHe = o => OBJ_HE[o] || o;
+const CHECK_HE = [
+  [/^person box \(detector conf\)$/, () => 'ביטחון הגלאי באדם'],
+  [/^(left|right) wrist seen \(keypoint conf\)$/, (m, s) => `ביטחון בנקודת פרק כף היד ה${s === 'left' ? 'שמאלית' : 'ימנית'}`],
+  [/^(left|right) wrist on (.+) \(last ([\d.]+)s\)$/, (m, s, o, t) => `היד ה${s === 'left' ? 'שמאלית' : 'ימנית'} על ה${objHe(o)} (ב-${t} השניות האחרונות)`],
+  [/^(left|right) wrist above shoulder$/, (m, s) => `היד ה${s === 'left' ? 'שמאלית' : 'ימנית'} מעל הכתף`],
+  [/^wrist on (.+)$/, (m, o) => `יד על ה${objHe(o)}`],
+  [/^(.+) seen \(detector conf\)$/, (m, o) => `ביטחון הגלאי ב${objHe(o)}`],
+  [/^hands raised$/, () => 'ידיים מורמות'],
+  [/^people seen$/, () => 'אנשים בתמונה'],
+  [/^speed \(body heights \/ s\)$/, () => 'מהירות (גבהי-גוף לשנייה)'],
+  [/^seconds of track history$/, () => 'שניות של מעקב אחרי האדם'],
+  [/^track history ([\d.]+)s back$/, (m, t) => `מעקב של ${t} שניות אחורה`],
+  [/^other person$/, () => 'האדם השני'],
+  [/^another person in view$/, () => 'יש אדם נוסף בתמונה'],
+  [/^distance drop \(heights\)$/, () => 'בכמה המרחק ירד (גבהי-גוף)'],
+  [/^distance now \(heights\)$/, () => 'המרחק עכשיו (גבהי-גוף)'],
+  [/^moved more than the other$/, () => 'הוא זה שזז, לא השני'],
+  [/^appeared after the stream settled$/, () => 'הופיע אחרי תחילת השידור'],
+  [/^a person was at that spot$/, () => 'היה אדם במקום'],
+  [/^taken by$/, () => 'נלקח על ידי'],
+  [/^not theirs \(owner\)$/, () => 'לא שלו (הבעלים)'],
+  [/^moved since taken \(heights\)$/, () => 'כמה זז מאז שנלקח (גבהי-גוף)'],
+  [/^rule$/, () => 'הכלל מתקיים'],
+];
+const heCheck = n => { for (const [re, f] of CHECK_HE) { const m = n.match(re); if (m) return f(...m); } return n; };
+const DECIDED_HE = [
+  [/^both agree/, 'מילות המפתח ומודל השפה הסכימו'],
+  [/^keywords: a kind only/, 'מילות המפתח (סוג שרק הן מכירות)'],
+  [/^keywords: no language model/, 'מילות המפתח (מודל השפה לא נטען)'],
+  [/^keywords: partial/, 'מילות המפתח (בקשה חלקית)'],
+  [/^keywords: model disagrees/, 'מילות המפתח (המודל לא הסכים, אבל לא היה בטוח מספיק)'],
+  [/^model: overrules/, 'מודל השפה גבר על מילות המפתח'],
+  [/^model: no keyword/, 'מודל השפה (מילות המפתח לא מצאו כלום)'],
+  [/^model: a snatch/, 'מודל השפה: חטיפה בלי חפץ ברור'],
+  [/^nobody/, 'אף אחד לא היה בטוח'],
+];
+const heDecided = d => (DECIDED_HE.find(([re]) => re.test(d || '')) || [0, d || ''])[1];
+const chkHtml = c => `<span class="chk ${c[3] ? 'ok' : 'no'}">${c[3] ? '✓' : '✗'} ${esc(heCheck(c[0]))}: <b class="ltrv">${fmtV(c[1])}</b>${c[2] ? ` <span class="need">(צריך <span class="ltrv">${esc(c[2])}</span>)</span>` : ''}</span>`;
+
+function setDev(on){
+  dev.on = on;
+  try { localStorage.setItem('devMode', on ? '1' : '0'); } catch {}
+  $('devPanel').hidden = !on;
+  $('devToggle').classList.toggle('on', on);
+  if (on) loadSettings();
+}
+async function loadSettings(values){
+  try {
+    const r = values
+      ? await fetch(API + '/live/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) })
+      : await fetch(API + '/live/settings');
+    dev.settings = (await r.json()).settings || [];
+  } catch { dev.settings = []; }
+  renderSettings();
+}
+function renderSettings(){
+  $('devSettings').innerHTML = !dev.settings.length ? '<span class="rhint">השרת לא ענה.</span>' : dev.settings.map(st => `
+    <label class="devset ${st.value !== st.default ? 'changed' : ''}" title="ברירת מחדל: ${st.default}">
+      <span>${esc(st.label)}</span>
+      <input type="range" min="${st.min}" max="${st.max}" step="${st.step}" value="${st.value}" data-set="${esc(st.name)}">
+      <b>${(+st.value).toFixed(2)}</b>
+    </label>`).join('');
+}
+$('devSettings').addEventListener('input', e => {
+  const n = e.target.dataset?.set;
+  if (n) e.target.closest('.devset').querySelector('b').textContent = (+e.target.value).toFixed(2);
+});
+$('devSettings').addEventListener('change', e => {
+  const n = e.target.dataset?.set;
+  if (n) loadSettings({ [n]: +e.target.value });
+});
+$('devReset').addEventListener('click', () => loadSettings(Object.fromEntries(dev.settings.map(st => [st.name, null]))));
+$('devToggle').addEventListener('click', () => setDev(!dev.on));
+
+function renderDev(out){
+  if (!dev.on) return;
+  const now = performance.now();
+  if (now - dev.lastDraw < 250) return;          // at most 4 times a second
+  dev.lastDraw = now;
+  const persons = out.persons.map(p => `אדם ${esc(p.id)}: ${p.conf != null ? (+p.conf).toFixed(2) : '?'} · פרקי ידיים ${(+p.kpts[9][2]).toFixed(2)} / ${(+p.kpts[10][2]).toFixed(2)}`);
+  const objs = out.objects.map(o => `${esc(OBJ_HE[o.cls] || o.cls)}: ${(+o.conf).toFixed(2)}`);
+  $('devSeen').innerHTML = (persons.concat(objs).map(t => `<span class="chk ok">${t}</span>`).join('')) || '<span class="rhint">לא רואים כלום.</span>';
+  const trace = out.trace || {};
+  $('devRules').innerHTML = !live.rules.length ? '<span class="rhint">אין כללים.</span>' : live.rules.map(r => {
+    const w = r.why || {}, m = w.model;
+    const why = `הוחלט על ידי: ${esc(heDecided(w.decided) || r.source || '')}` + (m ? ` · מודל השפה חזה <span class="ltrv">${esc(m.kind)} ${(+m.kind_p).toFixed(2)}</span>` : '');
+    const keys = Object.entries(trace[r.id] || {});
+    return `<div class="devrule"><b>${esc(r.label || r.description)}</b> · ${Math.round((live.progress[r.id] || 0) * 100)}%
+      <div class="why">${why}</div>
+      ${keys.length ? keys.map(([k, checks]) => `<div class="devkey">${/^o/.test(k) ? 'חפץ ' + esc(k.slice(1)) : k === 'all' ? 'כל התמונה' : 'אדם ' + esc(k)}${checks.map(chkHtml).join('')}</div>`).join('')
+                    : '<div class="why">אין אף אדם או חפץ לבדוק.</div>'}</div>`;
+  }).join('');
+}
+function devAlert(a, out){
+  const checks = ((out.trace || {})[a.rule] || {})[String(a.person ?? 'all')] || Object.values((out.trace || {})[a.rule] || {})[0] || [];
+  dev.alerts.unshift({ label: a.label || a.description, time: new Date(), checks });
+  dev.alerts = dev.alerts.slice(0, 10);
+  $('devAlerts').innerHTML = dev.alerts.map(x => `<div class="devrule"><b>${esc(x.label)}</b> · ${x.time.toLocaleTimeString('he-IL')}
+    <div class="devkey">${x.checks.map(chkHtml).join('')}</div></div>`).join('');
+}
+setDev(dev.on);
 
 $('rulesList').addEventListener('click', async e => {
   const id = e.target.dataset?.del;

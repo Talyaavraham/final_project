@@ -79,3 +79,21 @@ def test_live_log_and_its_explanation(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "1 alert(s)" in out and "speed (body heights / s)" in out          # the run rule fired, with why
     assert "no alert" in out and "knife seen" in out                          # the knife rule did not, with why
+
+
+def test_developer_mode_changes_a_threshold_and_puts_it_back():
+    pytest.importorskip("cv2")
+    from fastapi.testclient import TestClient
+    import main
+    c = TestClient(main.app)
+    names = {s["name"]: s for s in c.get("/live/settings").json()["settings"]}
+    assert names["run_speed"]["value"] == names["run_speed"]["default"] == ar.RUN_SPEED
+    try:
+        out = {s["name"]: s for s in c.post("/live/settings", json={"values": {"run_speed": 2.2}}).json()["settings"]}
+        assert out["run_speed"]["value"] == 2.2 and ar.RUN_SPEED == 2.2         # the rules read it at once
+        c.post("/live/settings", json={"values": {"run_speed": 99}})
+        assert ar.RUN_SPEED == names["run_speed"]["max"]                        # kept inside its range
+        assert c.post("/live/settings", json={"values": {"nope": 1}}).status_code == 400
+    finally:
+        c.post("/live/settings", json={"values": {"run_speed": None}})
+    assert ar.RUN_SPEED == names["run_speed"]["default"]

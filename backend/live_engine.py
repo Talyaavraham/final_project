@@ -14,6 +14,7 @@ Env:
 """
 import json
 import os
+import sys
 import threading
 import time
 
@@ -41,6 +42,33 @@ CONF = float(os.environ.get("LIVE_CONF", "0.25"))
 # Read it with: python live/explain_log.py   (the newest log)
 LOG = os.environ.get("LIVE_LOG", "1") != "0"
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "logs")
+
+# Developer mode: thresholds that can be changed while the camera runs (GET / POST /live/settings).
+# name -> (module, variable, min, max, step, what it is). Changes last until the server restarts, and each
+# change is written to the decision log, so a log always says which thresholds it ran with.
+_THIS = sys.modules[__name__]
+SETTINGS = {
+    "detector_conf": (_THIS, "CONF", 0.05, 0.95, 0.05, "הגלאים: ביטחון מינימלי לחפץ"),
+    "keypoint_conf": (alert_rules, "KPT_CONF", 0.05, 0.95, 0.05, "שלד: ביטחון מינימלי לנקודה (פרק כף יד, כתף)"),
+    "touch_memory": (alert_rules, "TOUCH_MEMORY", 0.0, 5.0, 0.1, "כמה שניות זוכרים שיד נגעה בחפץ"),
+    "run_speed": (alert_rules, "RUN_SPEED", 0.5, 4.0, 0.1, "ריצה: מהירות מינימלית (גבהי-גוף לשנייה)"),
+    "approach_drop": (alert_rules, "APPROACH_DROP", 0.1, 2.0, 0.1, "התקרבות: בכמה המרחק ירד (גבהי-גוף)"),
+    "approach_near": (alert_rules, "APPROACH_NEAR", 0.3, 3.0, 0.1, "התקרבות: מרחק סופי מקסימלי (גבהי-גוף)"),
+}
+DEFAULTS = {name: getattr(mod, var) for name, (mod, var, *_rest) in SETTINGS.items()}
+
+
+def get_settings():
+    return [{"name": n, "value": getattr(mod, var), "default": DEFAULTS[n], "min": lo, "max": hi, "step": st,
+             "label": label} for n, (mod, var, lo, hi, st, label) in SETTINGS.items()]
+
+
+def set_settings(values):
+    """{name: value} (None = back to the default) -> the settings after the change. Unknown names raise KeyError."""
+    for name, v in values.items():
+        mod, var, lo, hi, _st, _label = SETTINGS[name]
+        setattr(mod, var, DEFAULTS[name] if v is None else min(hi, max(lo, float(v))))
+    return get_settings()
 IMGSZ = int(os.environ.get("LIVE_IMGSZ", "640"))
 DEVICE = os.environ.get("LIVE_DEVICE") or None
 # CPU threads for PyTorch. The YOLO library sets min(8, cores - 1) when it starts a predictor. On Maya's laptop
@@ -220,7 +248,13 @@ class LiveEngine:
             print(f"[live] ALERT: {a['label']}  (rule {a['rule']}, person {a['person']})", flush=True)
         h, w = frame.shape[:2]
         return {"w": w, "h": h, "persons": persons, "objects": objects, "alerts": alerts,
-                "progress": progress, "ms": round((time.time() - t0) * 1000)}
+                "progress": progress, "trace": self.evaluator.trace, "ms": round((time.time() - t0) * 1000)}
+
+    def change_settings(self, values):
+        out = set_settings(values)
+        self._log({"type": "settings", "time": time.strftime("%H:%M:%S"),
+                   "values": {s["name"]: s["value"] for s in out}})
+        return out
 
 
 def _people(r):
