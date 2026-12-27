@@ -1,0 +1,71 @@
+A fourth trained security detector, security_cctv.pt (2026-12-21), against the default. Decision: the default stays.
+
+  security_cctv.pt   2026-12-21, Talya: the 2026-11-10 recipe (train/colab_train_security.ipynb, yolov8s, imgsz 800,
+                     25 epochs, all 25 run) + guns_cctv.zip + knives.zip. Not in the repo (backend/security_cctv.pt, local).
+                     guns_cctv.zip = the Roboflow export "CCTV Weapon Detect" v16 WITHOUT the frames of the benchmark and
+                     held-out videos (train/pack_exports.py --exclude-gt), so this one can be scored on the benchmark;
+                     security_roboflow.pt (2026-11-26, the raw export) could not.
+  The default        security.pt=fire+smoke, security_v3.pt=gun+knife  (indexer.EXTRA_MODELS, live_engine)
+
+Decision: security_cctv.pt finds more of the small labelled pistols in frames of videos it never saw (11 of 146 against
+1 and 2), but in whole videos it finds FEWER weapon windows than security_v3.pt and returns more false ones, on the
+benchmark and on the held-out videos alike; it finds no knife window at all. Added next to security_v3.pt it finds
+2 more weapon windows of 81 and doubles the returned ones. So nothing changes in the pipeline.
+
+1. Which zips went into the training (the Colab cell output was not kept; read off the model instead)
+   Recall at conf 0.25, imgsz 640, on 100 sampled training images of each set (a box found = same class, IoU >= 0.3):
+                           guns_cctv.zip train     raw export: train frames of       knives.zip train
+                           (pistol boxes)          benchmark / held-out videos       (knife boxes)
+     security.pt           11 / 103                0 / 100                           0 / 103
+     security_v2.pt        9 / 103                 0 / 100                           58 / 103      (trained with knives.zip)
+     security_roboflow.pt  76 / 103                64 / 100                          0 / 103       (trained with the raw export)
+     security_cctv.pt      73 / 103                2 / 100                           90 / 103
+   -> guns_cctv.zip and knives.zip were both in; the frames of the benchmark videos were not.
+   Last epoch, the run's own validation (knife photos included): P 0.797, R 0.712, mAP50 0.785. The per-class numbers
+   of cell 7 ("base") are not recorded.
+
+2. Human-labelled pistols in videos the detector did not train on, imgsz 640
+   V = valid of guns_cctv.zip (174 images, 147 pistols); B = every source frame of the raw export that belongs to one of
+   16 benchmark videos (411 images, 146 pistols; left out of guns_cctv.zip).
+                           V: conf 0.15   0.25        0.5        wrong boxes (0.25)   B: conf 0.15   0.25       0.5       wrong (0.25)
+     security.pt           20             16 (11%)    10         3                    2              1 (1%)     0         8
+     security_v3.pt        15             13 (9%)     5          6                    2              2 (1%)     0         14
+     security_cctv.pt      90             78 (53%)    57         10                   13             11 (8%)    5         13
+     security_roboflow.pt  126            119 (81%)   89         8                    95             84 (58%)   62        19     (saw these frames)
+   B is the clean test: 8% against 1%. V flatters: only the UCF frames were split by video, the rest of the export keeps
+   its frame-level split. The 58% of security_roboflow.pt on B was memory of the same videos, not skill: the same recipe
+   without those frames gets 8%.
+
+3. In the pipeline: the indexer's frames (1 frame/s, imgsz 640), the index rules of 2026-11-27 (EXTRA_CONF 0.25), and the
+   whole search. Cells: windows found / segments returned.
+   python eval/index_rules_bench.py GT FOLDER --db DB --cache CACHE      with EXTRA_MODELS set to the combination
+
+   benchmark, 107 videos                              alone: fire (44)   knife (46)   weapon (81)   search: knife   weapon      all (189)    F1
+     security.pt fire+smoke, security_v3.pt gun+knife    12 / 63          4 / 37       15 / 59       17 / 175        32 / 353    76 / 723     0.167   (default)
+     security.pt fire+smoke, security_cctv.pt gun+knife  12 / 63          0 / 3        9 / 72        17 / 138        28 / 365    72 / 698     0.162
+     default + security_cctv.pt gun                      12 / 63          4 / 37       17 / 127      17 / 175        31 / 482    75 / 852     0.144
+     security_v3.pt knife, security_cctv.pt gun          12 / 63          4 / 37       9 / 72        17 / 175        28 / 365    72 / 735     0.156
+     security_cctv.pt for all four classes               10 / 33          0 / 3        9 / 72        17 / 138        28 / 365    71 / 703     0.159
+
+   held-out, 54 videos                                alone: fire (31)   weapon (14)   search: weapon   all (45)    F1
+     the default                                         10 / 35          2 / 18        7 / 111          19 / 177    0.171
+     security.pt fire+smoke, security_cctv.pt gun+knife  10 / 35          1 / 26        5 / 132          17 / 198    0.140
+     default + security_cctv.pt gun                      10 / 35          2 / 47        7 / 181          19 / 247    0.130
+     security_cctv.pt for all four classes               9 / 27           1 / 26        5 / 132          17 / 198    0.140
+
+   - Gun: 9 weapon windows of 81 against 15 for security_v3.pt, with more segments returned (72 against 59).
+   - Knife: knives.zip is close-up photos; as on 2026-11-24 it does not carry over to CCTV (0 of 46 windows, 3 segments).
+     Without knife segments the knife queries return fewer wrong ones (138 against 175, the same 17 found by CLIP).
+   - Fire: 10 of 44 windows with 33 segments against 12 with 63 for security.pt; through the search 17 against 18.
+
+4. Held-out, detector alone at imgsz 800 (comparable with eval/results/detectors_2026-11-26.txt, section 3)
+   python eval/detector_bench.py eval/ground_truth_heldout.json FOLDER --model security_cctv.pt --classes gun=weapon,fire=fire,smoke=fire
+     thr    fire (found / returned / 31)    weapon (found / returned / 14)       security_v3.pt weapon, same file
+     0.2    11 / 65                         6 / 97                               6 / 139
+     0.3    10 / 40                         3 / 60                               4 / 79
+     0.4    9 / 32                          1 / 28                               3 / 41
+     0.5    8 / 25                          1 / 14                               2 / 21
+     0.6    6 / 12                          0 / 5                                1 / 8
+
+Not measured: the live engine with security_cctv.pt; our own staged 1080p videos (where the close-up knife training may
+matter). The caches of this run: eval/data/cctv/ (gitignored).
