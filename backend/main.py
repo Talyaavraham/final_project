@@ -17,6 +17,8 @@ FastAPI server:
   POST /live/rules         live mode: a sentence -> an alert rule (our language model / rules)
   GET  /live/rules, DELETE /live/rules/{id}
   WS   /live/ws            live mode: JPEG frames in -> people, objects, alerts out
+  POST /live/phone/start   live mode: a phone as the camera, over Wi-Fi (phone_camera.py opens an https
+                           listener for the phone only); GET /live/phone/qr, WS /live/phone/ws
   POST /events             search a recorded video for an ACTION ("someone snatches a bag"): the
                            live perception runs over the video once (cached), then the alert rule
   GET  /events/status?video=
@@ -52,6 +54,7 @@ import embeddings
 import export
 import indexer
 import alert_rules
+import phone_camera
 import query_parser
 from live_engine import engine as live
 from search import run_query, with_context
@@ -439,6 +442,76 @@ async def live_ws(ws: WebSocket):
             await ws.send_json(out)
     except WebSocketDisconnect:
         pass
+
+
+# ------------------------------------------------------ a phone as the camera
+# phone_camera.py: the phone sends its frames to an https listener of its own; here is what the computer's
+# page uses (these stay on localhost).
+@app.post("/live/phone/start")
+def phone_start():
+    """open the listener for the phone (once) -> {urls: [the address the phone opens], port, phone}."""
+    try:
+        return phone_camera.start()
+    except phone_camera.PhoneError as e:
+        raise HTTPException(503, {"code": e.code, "message": str(e)})
+
+
+@app.get("/live/phone/qr")
+def phone_qr(i: int = 0):
+    """the QR code of the phone's address (i: which network address, when the computer has several)."""
+    urls = phone_camera.info()["urls"]
+    if not urls:
+        raise HTTPException(503, "this computer is not connected to a network")
+    return Response(phone_camera.qr_png(urls[max(0, min(i, len(urls) - 1))]), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.websocket("/live/phone/ws")
+async def live_phone_ws(ws: WebSocket):
+    """The computer's page watches the phone: each frame the phone sent comes here as JSON, the same answer
+    as /live/ws plus the picture itself (`jpeg`, base64). While no frame comes: {waiting, phone} every second.
+    The phone's frames go through the models only while somebody watches here."""
+    import asyncio
+    import base64
+    feed = phone_camera.feed
+    await ws.accept()
+    await run_in_threadpool(live.start_stream)
+    feed.watch(True)
+    watching = [True]
+
+    def leave():
+        if watching[0]:
+            watching[0] = False
+            feed.watch(False)
+
+    async def until_closed():
+        # the page never sends anything, so this returns when it closes: the phone's next frame is then
+        # not run through the models, instead of up to a second later when a send fails
+        try:
+            while True:
+                await ws.receive_text()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            leave()
+
+    closed = asyncio.ensure_future(until_closed())
+    seq = feed.seq
+    try:
+        while watching[0]:
+            item = await run_in_threadpool(feed.wait, seq, 1.0)
+            if not watching[0]:
+                break
+            if item is None:
+                await ws.send_json({"waiting": True, "phone": feed.phone_on()})
+                continue
+            seq, jpeg, out = item
+            await ws.send_json({**out, "jpeg": base64.b64encode(jpeg).decode("ascii")})
+    except (WebSocketDisconnect, RuntimeError):     # the page closed (a send after that raises one of the two)
+        pass
+    finally:
+        closed.cancel()
+        leave()
 
 
 # ---------------------------------------------------- actions in recorded videos

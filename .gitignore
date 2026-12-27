@@ -39,3 +39,5 @@ backend/live/data/videos/
 backend/live/data/perception/
 # live mode: decision logs, one file per camera connection (python live/explain_log.py reads them)
 backend/live/logs/
+# live mode: the self-signed certificate and its private key for the phone camera (phone_camera.py); made on each computer
+backend/live/cert/

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b17">
+<title>Security AI · מצלמת הטלפון</title>
+<!--
+  The phone's side of "a phone as the live camera" (backend/phone_camera.py serves this page over https, with
+  the key from the QR code). It opens the phone's camera, sends one JPEG at a time to POST /frame and waits
+  for the answer before sending the next, so nothing piles up when the models are slower than the camera.
+  The picture, the skeleton and the alerts are shown on the computer; here there is only a status line.
+-->
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:#070b17;color:#eef2fb;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:16px;
+  display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{padding:14px 18px;font-weight:600;display:flex;align-items:center;gap:10px}
+header small{font-weight:400;color:#a3aecb}
+.view{position:relative;flex:1;min-height:0;background:#03060d;margin:0 12px;border-radius:14px;overflow:hidden;
+  border:2px solid rgba(110,150,255,.28);transition:border-color .2s}
+.view.on{border-color:#34d399}
+.view.alarm{border-color:#ef4444}
+video{width:100%;height:100%;object-fit:contain;display:block}
+.hint{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;
+  text-align:center;padding:28px;color:#a3aecb;line-height:1.6}
+.hint b{color:#eef2fb;font-size:1.15rem}
+.status{padding:14px 18px 6px;min-height:58px;line-height:1.5}
+.status b{display:block}
+.status small{color:#a3aecb}
+.status.bad b{color:#ff7676}
+.status.wait b{color:#f5b544}
+.bar{display:flex;gap:10px;padding:8px 12px 16px}
+button{font:inherit;color:#eef2fb;background:#111a30;border:1px solid rgba(110,150,255,.28);border-radius:12px;
+  padding:14px 16px;min-height:52px}
+button.primary{flex:1;background:#2d6bf0;border-color:#5a8dff;font-weight:600}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<header>Security AI <small>מצלמת הטלפון</small></header>
+<div class="view" id="view">
+  <video id="video" autoplay muted playsinline></video>
+  <div class="hint" id="hint"><b>הטלפון הזה יהיה המצלמה</b>לוחצים על "התחל לשדר" ומאשרים לדפדפן להשתמש במצלמה.<br>התמונה וההתרעות מופיעות במחשב.</div>
+</div>
+<div class="status" id="status"><b>מוכן</b><small>המחשב והטלפון צריכים להיות על אותה רשת Wi-Fi</small></div>
+<div class="bar">
+  <button class="primary" id="go">התחל לשדר</button>
+  <button id="flip" disabled>החלפת מצלמה</button>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const key = new URLSearchParams(location.search).get('k') || '';
+const me = Math.random().toString(36).slice(2, 12);          // so that two phones do not mix their frames
+const video = $('video'), grab = document.createElement('canvas');
+const SEND = 640;                                            // longer side of the frames that are sent, px
+let on = false, stream = null, facing = 'environment', lock = null, fps = 0, tLast = 0, alarmUntil = 0;
+
+function status(title, text, cls){
+  $('status').className = 'status ' + (cls || '');
+  $('status').innerHTML = '<b></b><small></small>';
+  $('status').firstChild.textContent = title;
+  $('status').lastChild.textContent = text || '';
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function openCamera(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+}
+
+async function start(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    status('הדפדפן הזה לא נותן גישה למצלמה', 'פותחים את הקישור ב-Chrome או ב-Safari עצמם, ולא מתוך אפליקציה אחרת.', 'bad');
+    return;
+  }
+  try { await openCamera(); }
+  catch (e){
+    status('לא הצלחתי לפתוח את המצלמה',
+      e && e.name === 'NotAllowedError' ? 'צריך לאשר לאתר הזה להשתמש במצלמה (בהגדרות האתר בדפדפן), ואז ללחוץ שוב.'
+                                         : 'אולי אפליקציה אחרת משתמשת בה. (' + (e && e.message || e) + ')', 'bad');
+    return;
+  }
+  on = true;
+  $('hint').style.display = 'none';
+  $('go').textContent = 'עצור';
+  $('flip').disabled = false;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch { /* the screen may turn off; nothing to do */ }
+  status('מתחבר למחשב…', '', 'wait');
+  loop();
+}
+
+function stop(){
+  on = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; video.srcObject = null;
+  try { lock && lock.release(); } catch {}
+  lock = null; fps = 0; tLast = 0;
+  $('view').className = 'view';
+  $('hint').style.display = 'flex';
+  $('go').textContent = 'התחל לשדר';
+  $('flip').disabled = true;
+  status('השידור נעצר', '');
+}
+
+async function send(blob){
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);   // the first frame loads the models
+  try {
+    const r = await fetch(`frame?k=${encodeURIComponent(key)}&id=${me}`, {
+      method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg' }, signal: ctl.signal });
+    if (r.status === 403) return { expired: true };
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+async function loop(){
+  while (on){
+    if (!video.videoWidth){ await sleep(100); continue; }
+    const sc = Math.min(1, SEND / Math.max(video.videoWidth, video.videoHeight));
+    grab.width = Math.round(video.videoWidth * sc); grab.height = Math.round(video.videoHeight * sc);
+    grab.getContext('2d').drawImage(video, 0, 0, grab.width, grab.height);
+    const blob = await new Promise(r => grab.toBlob(r, 'image/jpeg', 0.75));
+    if (!on) return;
+    if (!blob){ await sleep(100); continue; }
+    let out;
+    try { out = await send(blob); }
+    catch { if (on) status('אין חיבור למחשב, מנסה שוב…', 'בודקים שהשרת במחשב רץ ושהטלפון על אותה רשת Wi-Fi.', 'bad'); $('view').className = 'view'; await sleep(1000); continue; }
+    if (!on) return;
+    if (out.expired){ stop(); status('הקישור כבר לא בתוקף', 'השרת במחשב הופעל מחדש. סורקים שוב את קוד ה-QR שבמחשב.', 'bad'); return; }
+    if (out.busy){ $('view').className = 'view'; status('טלפון אחר כבר משדר', 'עוצרים את השידור בטלפון השני, וזה יתחיל לבד.', 'wait'); await sleep(1500); continue; }
+    if (out.waiting){ $('view').className = 'view'; tLast = 0; status('המצלמה מוכנה, מחכה למחשב', 'במחשב: מצלמה חיה, בוחרים "טלפון" ברשימת המצלמות ולוחצים התחל.', 'wait'); await sleep(500); continue; }
+    if (out.error){ $('view').className = 'view'; status('שגיאה בשרת', out.error, 'bad'); await sleep(1000); continue; }
+    const now = performance.now();
+    if (tLast) fps = fps ? 0.85 * fps + 0.15 * 1000 / (now - tLast) : 1000 / (now - tLast);
+    tLast = now;
+    if (out.alerts && out.alerts.length){ alarmUntil = now + 2500; status('התרעה: ' + out.alerts[0], 'נשלחה למחשב', 'bad'); }
+    if (now < alarmUntil){ $('view').className = 'view alarm'; continue; }
+    $('view').className = 'view on';
+    const n = out.people;
+    status('משדר למחשב', (n === 0 ? 'אין אנשים בתמונה' : n === 1 ? 'אדם אחד בתמונה' : n + ' אנשים בתמונה') +
+           (fps ? ' · ' + fps.toFixed(1) + ' תמונות בשנייה' : ''));
+  }
+}
+
+$('go').onclick = () => on ? stop() : start();
+$('flip').onclick = async () => {
+  facing = facing === 'environment' ? 'user' : 'environment';
+  try { await openCamera(); } catch { status('לא הצלחתי להחליף מצלמה', '', 'bad'); }
+};
+// the screen lock is released when the page is hidden; take it again when the user comes back
+document.addEventListener('visibilitychange', async () => {
+  if (on && document.visibilityState === 'visible'){ try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+});
+if (!key) status('חסר קוד בקישור', 'סורקים את קוד ה-QR שבמחשב.', 'bad');
+</script>
+</body>
+</html>
