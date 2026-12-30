@@ -164,3 +164,8 @@ def test_partial_rule_waits_for_a_yes(client):
     r = client.post("/live/rules", json={"text": "מישהו צועק עם אקדח", "confirm": True}).json()
     assert r.get("new") and len(main.live.rules) == 1
     main.live.rules.clear()
+
+
+def test_what_the_normal_search_answers_better_is_not_an_action(client):
+    for text in ("מכונית מתקרבת", "a dog running", "מצא איש שרץ עם כלב"):
+        assert client.post("/events", json={"video": "x.mp4", "text": text}).json() == {"event": False}, text

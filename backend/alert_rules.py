@@ -123,6 +123,23 @@ APPROACH_WORDS = ["approach", "approaches", "approaching", "sneaks up", "sneak u
                   "מתקרב", "מתקרבת", "מתקרבים", "ניגש", "ניגשת", "מתגנב", "מתגנבת"]
 TAKE_WORDS = ["grab", "grabs", "grabbed", "take", "takes", "took", "לוקח", "לוקחת", "לקח", "לקחה", "תופס", "תופסת",
               "חוטף", "חוטפת", "גונב", "גונבת"]
+# run / approach are about a PERSON who moves, and approach is about reaching another PERSON. These words say that
+# something else moves ("מכונית מתקרבת", "a dog running") or is what they come up to ("מתקרב לדלת").
+MOVER_WORDS = ["car", "cars", "vehicle", "vehicles", "truck", "trucks", "bus", "buses", "van", "taxi", "train",
+               "motorcycle", "motorcycles", "motorbike", "bike", "bikes", "bicycle", "bicycles", "scooter", "boat",
+               "dog", "dogs", "cat", "cats", "bird", "birds", "horse", "horses", "animal", "animals",
+               "מכונית", "מכוניות", "רכב", "רכבים", "אוטו", "משאית", "משאיות", "אוטובוס", "אוטובוסים", "טנדר",
+               "מונית", "מוניות", "רכבת", "אופנוע", "אופנועים", "אופניים", "קורקינט", "כלב", "כלבה", "כלבים",
+               "חתול", "חתולה", "חתולים", "ציפור", "ציפורים", "סוס", "סוסים", "חיה", "חיות"]
+PLACE_WORDS = ["door", "gate", "fence", "window", "table", "shelf", "counter", "house", "building", "shop", "store",
+               "entrance", "exit", "camera", "wall", "register", "safe",
+               "דלת", "שער", "גדר", "חלון", "שולחן", "מדף", "דלפק", "בית", "בניין", "חנות", "כניסה", "יציאה",
+               "מצלמה", "קיר", "קופה", "כספת"]
+MOVING_PEOPLE = ["men", "women", "guy", "boy", "girl", "child", "children", "kid", "kids", "thief",
+                 "גבר", "גברים", "נשים", "ילד", "ילדה", "ילדים", "ילדות", "נער", "נערה", "גנב", "בחור", "בחורה"]
+# detector classes nobody runs with in their hand: "רץ עם כלב" is not "a wrist on a dog"
+NOT_CARRIED = {"bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "bird", "cat", "dog",
+               "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"}
 # taking something that is not yours (needs an object: "steals a bag"; "someone steals" alone is not understood)
 SNATCH_WORDS = ["snatch", "snatches", "snatching", "steal", "steals", "stealing", "stole", "rob", "robs",
                 "runs off with", "takes away", "grabs and runs", "pickpockets",
@@ -275,6 +292,52 @@ def describe(rule, hebrew=False):
     return (f"אתריע לך כש-{w}" if w[0].isdigit() else f"אתריע לך כש{w}") if hebrew else f"I'll alert you when {w}"
 
 
+def _verb_at(tokens, words):
+    """(first, after last) token of the first of `words` in the text ("שרץ", "comes up to"), or None."""
+    bare = [t[1:] if t[:1] in "שוה" and len(t) > 2 else t for t in tokens]
+    for i in range(len(tokens)):
+        for w in words:
+            parts = w.split()
+            if parts in (tokens[i:i + len(parts)], bare[i:i + len(parts)]) or _has(tokens[i:i + 1], w):
+                return i, i + len(parts)
+    return None
+
+
+def _person_moves(tokens, verb):
+    """False when what moves is a vehicle or an animal: "מכונית מתקרבת", "מתקרבת מכונית", "a dog running"."""
+    before = tokens[:verb[0]]
+    if _any(before, HOLDER_WORDS + MOVING_PEOPLE):
+        return True
+    after = [t[1:] if t[:1] == "ה" else t for t in tokens[verb[1]:verb[1] + 1]]
+    return not (_any(before, MOVER_WORDS) or any(t in MOVER_WORDS for t in after))
+
+
+def _to_a_thing(tokens, verb):
+    """True when what they come up to is named and is not a person: "מתקרב לדלת", "approaches the red car"."""
+    rest = tokens[verb[1]:]
+    things = MOVER_WORDS + PLACE_WORDS + [w for ws in OBJECT_WORDS.values() for w in ws]
+    if rest[:1] == ["אל"]:
+        rest = rest[1:2]
+    elif rest and is_hebrew(rest[0]):
+        rest = rest[:1] if rest[0].startswith("ל") else []
+    else:
+        rest = rest[:3]                                  # "the red car"
+        for i, t in enumerate(rest):
+            if t in ("with", "holding", "carrying", "from", "and", "in", "on", "near") or _any([t], HOLDER_WORDS + MOVING_PEOPLE):
+                rest = rest[:i]
+                break
+    return _any(rest, things)
+
+
+def motion(tokens):
+    """"run" / "approach" when the sentence is about a person who does it, else None."""
+    verb = _verb_at(tokens, APPROACH_WORDS)
+    if verb and _person_moves(tokens, verb) and not _to_a_thing(tokens, verb):
+        return "approach"
+    verb = _verb_at(tokens, RUN_WORDS)
+    return "run" if verb and _person_moves(tokens, verb) else None
+
+
 def parse_rules(text: str, classes=None) -> Optional[dict]:
     """Keyword parser (Hebrew + English). None = not understood."""
     classes = set(classes or DEFAULT_CLASSES)
@@ -302,13 +365,11 @@ def parse_rules(text: str, classes=None) -> Optional[dict]:
         return make_rule(text, "ignite", "", duration=duration, source="rules")
     if (obj and obj not in ("fire", "smoke")) and (_any(tokens, SNATCH_WORDS) or any(f" {w} " in low for w in SNATCH_WORDS if " " in w)):
         return make_rule(text, "snatch", obj, duration=duration, source="rules")
-    bare = tokens + [t[1:] for t in tokens if t[:1] in "שוה" and len(t) > 2]     # "שרץ", "והתקרב"
-    closing = _any(bare, APPROACH_WORDS) or any(f" {w} " in low for w in APPROACH_WORDS if " " in w)
-    moving = _any(bare, RUN_WORDS)
-    if moving and obj and obj not in ("fire", "smoke") and _any(tokens, TAKE_WORDS):
+    move = motion(tokens)
+    if move and _verb_at(tokens, RUN_WORDS) and obj and obj not in ("fire", "smoke") and _any(tokens, TAKE_WORDS):
         return make_rule(text, "snatch", obj, duration=duration, source="rules")     # "grabs a purse and runs"
-    if (moving or closing) and not raising and obj not in ("fire", "smoke"):
-        return make_rule(text, "approach" if closing else "run", obj, duration=duration, source="rules")
+    if move and not raising and obj not in ("fire", "smoke"):
+        return make_rule(text, move, "" if obj in NOT_CARRIED else obj, duration=duration, source="rules")
     held = bool(obj) and holding and _any(tokens, HOLDER_WORDS)
     if _any(tokens, UNSUPPORTED_WORDS + SNATCH_WORDS) and not (obj in WEAPONS and (held or raising)):
         return None
@@ -404,6 +465,12 @@ def _understand(text, classes=None):
 
     if k and k["kind"] in OPTIONAL_OBJECT:      # kinds the language model was never trained on: the keywords decide
         return done({**k, "source": "rules", "confidence": None}, "keywords: a kind only the keywords know")
+    tokens = tokenize(text)
+    unread = k is None or (k["kind"] == "person" and not parse_people(text))
+    if unread and _verb_at(tokens, RUN_WORDS + APPROACH_WORDS) and not motion(tokens):
+        # "someone comes up to the door": the language model never saw such requests and guesses ("starts a fire")
+        return done({"kind": "none", "object": "", "hands": 0, "source": "rules", "confidence": None},
+                    "keywords: running or coming up, but not by a person or not to a person")
     m = _nlu()
     if m is None:
         return done({**(k or {"kind": "none", "object": "", "hands": 0}), "source": "rules", "confidence": None},
@@ -471,13 +538,18 @@ def partial_words(text, rule=None):
     if rule and rule.get("kind") == "snatch":
         for w in SNATCH_WORDS:
             low = low.replace(f" {w} ", " ")
-    escape = {"רץ", "רצה", "רצים", "רצות", "בורח", "בורחת", "בורחים", "run", "runs", "running", "ran",
-              "flee", "flees", "fleeing"}
+    kind = rule.get("kind") if rule else None
+    names = PARTIAL_WORDS
+    if kind not in OPTIONAL_OBJECT:        # the rule is about something else: moving is left out of it, so say so
+        names = names | {w for w in RUN_WORDS + APPROACH_WORDS if " " not in w}
+    elif not rule["object"]:               # "רץ עם כלב": the rule sees the running, not the dog
+        names = names | set(MOVER_WORDS)
+    escape = set(RUN_WORDS)
     out = []
     for tok in low.split():
-        base = tok if tok in PARTIAL_WORDS else next(
-            (tok[len(p):] for p in _HE_PREFIX if tok.startswith(p) and tok[len(p):] in PARTIAL_WORDS), None)
-        if rule and rule.get("kind") == "snatch" and base in escape:
+        base = tok if tok in names else next(
+            (tok[len(p):] for p in _HE_PREFIX if tok.startswith(p) and tok[len(p):] in names), None)
+        if kind == "snatch" and base in escape:
             continue                       # running off with it is part of a snatch
         if base and base not in out:
             out.append(base)               # "שרץ" is shown as "רץ"

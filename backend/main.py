@@ -594,6 +594,8 @@ def search_events(req: EventRequest):
     rule = parsed.get("rule")
     if not rule or rule["kind"] not in EVENT_KINDS:
         return {"event": False}
+    if rule["kind"] in alert_rules.OPTIONAL_OBJECT and set(parsed.get("partial", [])) & set(alert_rules.MOVER_WORDS):
+        return {"event": False}         # "איש שרץ עם כלב": the normal search knows both running and the dog
     video = safe_name(req.video)
     path = video_path(video)
     out = _perception_path(video)

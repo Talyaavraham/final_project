@@ -293,3 +293,25 @@ def test_approach_rule():
     assert fired == 1
     still = [([at(300, pid=1)[0], at(500, pid=2)[0]], [])] * 15        # two people standing close: no alert
     assert run(ar.Evaluator(), rule, still, dt=0.2)[0] == 0
+
+
+def test_run_and_approach_are_about_people():
+    """a vehicle or an animal that moves, or coming up to a thing, is not "someone comes up to another person"."""
+    for text in ("מכונית מתקרבת", "מתקרבת מכונית", "אופנוע מתקרב", "a car approaching", "a dog running", "כלב רץ",
+                 "a red car approaching the gate", "מתקרב לדלת", "מישהו ניגש אל השולחן", "someone approaches the door",
+                 "someone comes up to the door"):
+        rule = ar.parse(text)["rule"]
+        assert rule is None or rule["kind"] == "object", text
+    for text, kind, obj in (("אנשים רצים ברחוב", "run", ""), ("ילד רץ", "run", ""), ("someone runs away", "run", ""),
+                            ("כשמישהו מתקרב לילד", "approach", ""), ("a man comes up to a woman", "approach", ""),
+                            ("אישה על אופניים מתקרבת", "approach", ""),
+                            ("someone approaches a person with a knife", "approach", "knife")):
+        rule = ar.parse(text)["rule"]
+        assert (rule["kind"], rule["object"]) == (kind, obj), text
+
+
+def test_what_a_rule_leaves_out_of_the_movement_is_said():
+    for text, kind, left in (("מישהו רץ ומרים סכין", "raise_object", "רץ"), ("מישהו מתקרב לאש", "object", "מתקרב"),
+                             ("someone runs from the fire", "object", "runs"), ("מצא איש שרץ עם כלב", "run", "כלב")):
+        out = ar.parse(text)
+        assert out["rule"]["kind"] == kind and out["partial"] == [left] and out["note"], text
