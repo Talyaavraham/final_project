@@ -56,6 +56,10 @@ def test_frames_run_only_while_the_computer_watches_and_reach_it(feed, jpeg):
     url = "/frame?k=" + feed.key + "&id=phone-a"
     assert phone.post(url, content=jpeg).json() == {"waiting": True} and not feed.calls
     with computer.websocket_connect("/live/phone/ws") as ws:
+        for _ in range(250):             # the socket opens a moment before the page is counted as a viewer
+            if feed.viewers:
+                break
+            time.sleep(0.02)
         assert feed.viewers == 1
         assert phone.post(url, content=jpeg).json() == {"ok": True, "ms": 5, "people": 1, "alerts": []}
         out = ws.receive_json()
@@ -94,6 +98,7 @@ def test_a_frame_that_is_too_big_is_refused(feed):
 
 def test_qr_code_says_the_phone_address(feed, monkeypatch):
     monkeypatch.setattr(phone_camera, "lan_ips", lambda: ["192.168.1.23", "10.0.0.7"])
+    feed.key = "Ab3dEf9h"                # a fixed key: OpenCV's reader fails on about 1 in 300 random codes
     computer = TestClient(main.app)
     for i, ip in ((0, "192.168.1.23"), (1, "10.0.0.7"), (9, "10.0.0.7")):
         png = computer.get(f"/live/phone/qr?i={i}").content
