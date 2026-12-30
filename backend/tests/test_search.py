@@ -333,3 +333,14 @@ def test_min_duration_applies_to_the_subject():
     out = filter_segments([short, long, dog], ["person", "dog"], [], [], None, min_duration=30)
     assert long in out and dog in out and short not in out
     assert run_query([short, long], [], ["person"], min_duration=30) == ([long], False)
+
+
+def test_run_query_without_clip_does_not_answer_everything():
+    """'fire' in a video with no fire: the parser leaves only unknown words, and there is no CLIP to look for them"""
+    from search import run_query
+    a, car = seg("person", 0, 2, 10, 40), seg("car", 0, 2, 60, 40, tid=3)
+    for embed in (None, lambda texts: None):
+        assert run_query([a, car], [], semantic="fire", unknown=["fire"], embed=embed) == ([], False)
+        assert run_query([a, car], [], ["person"], semantic="a person with a gun", unknown=["gun"], embed=embed) == ([], False)
+    # an ordinary unknown word next to a known object still gives the object
+    assert run_query([a, car], [], ["person"], semantic="a person with a hat", unknown=["hat"])[0] == [a]

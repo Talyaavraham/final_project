@@ -203,3 +203,20 @@ def test_index_stores_scene_views_and_several_views_per_track(video_file, tmp_pa
     again = embeddings.from_blob(segs["person"]["embedding"]).reshape(-1, 3)
     assert len(again) == 3 and np.allclose(again[0], person[0], atol=1e-4)
     assert len(database.load_frames(conn, "street.mp4")) == 12       # replaced, not doubled
+
+
+def _car(paint_bgr, share):
+    """a crop that is mostly windows, tyres and shadow (black), with `share` of paint"""
+    import numpy as np
+    img = np.full((100, 100, 3), 20, np.uint8)
+    img[:int(100 * (0.15 + 0.7 * share))] = paint_bgr
+    return img
+
+
+def test_a_dark_red_car_is_red_and_dark_cars_stay_as_they_were():
+    assert indexer.dominant_color(_car((25, 15, 90), 0.4)) == "red"        # dark red paint
+    assert indexer.dominant_color(_car((55, 20, 100), 0.4)) == "red"       # crimson: a 'pink' hue, but dark
+    assert indexer.dominant_color(_car((25, 15, 90), 0.05)) == "black"     # a tail light, not a red car
+    assert indexer.dominant_color(_car((20, 20, 20), 0.4)) == "black"
+    assert indexer.dominant_color(_car((90, 40, 20), 0.4)) == "black"      # dark blue: unchanged
+    assert indexer.dominant_color(_car((60, 60, 70), 0.6)) == "gray"

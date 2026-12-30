@@ -523,6 +523,11 @@ def run_query(segments, frames, objects=(), colors=(), actions=(), time_range=No
         pos, neg = scene_prompts(text)
         vecs = embed([text] + pos + neg)
     if vecs is None:
+        # Without CLIP nothing can look for the words the detector does not know. When they are all there is
+        # ("fire" in a video where no fire was detected), or an event class is among them, the honest answer is
+        # "not found", not every object of the video.
+        if (unknown and not (objects or colors or actions)) or any(u in EVENT_CLASSES for u in unknown):
+            return [], False
         return sorted(hits, key=lambda s: s["t"]), False
     text_vec, pos, neg = vecs[0], vecs[1:1 + len(pos)], vecs[1 + len(pos):]
 

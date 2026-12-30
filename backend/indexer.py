@@ -116,8 +116,20 @@ HUE_NAMES = [  # (upper bound of OpenCV hue 0-180, name)
 ]
 
 
+# Dark red: on a red car in the shade most pixels are windows, tyres and shadow (black), so black won the
+# vote. A saturated red over this share of the crop decides instead. Measured on 52 crops of one CCTV hour
+# (2026-12-30): red objects 0.13-0.89, everything else at most 0.07. Of 700 other
+# crops of that hour that were called black / gray / brown / white, 50 became red; by eye all 50 are red.
+VIVID_RED_SHARE = 0.12
+
+
+def _vivid_red(h, s, v):
+    """pixels that are clearly red even when dark; a dark crimson has a 'pink' hue."""
+    return (s >= 130) & (v >= 30) & ((h <= 7) | (h > 166) | ((h > 150) & (v < 150)))
+
+
 def dominant_color(crop_bgr) -> str:
-    """Every pixel votes for a colour name; the most common name wins."""
+    """Every pixel votes for a colour name; the most common name wins (a clear dark red beats black / gray)."""
     if crop_bgr is None or crop_bgr.size == 0:
         return "unknown"
     h0, w0 = crop_bgr.shape[:2]
@@ -131,6 +143,7 @@ def dominant_color(crop_bgr) -> str:
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
     h, s, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
 
+    red_share = float(_vivid_red(h, s, v).mean())
     names = np.empty(len(h), dtype=object)
     chroma = (s >= 50) & (v >= 50)
     for hi, name in reversed(HUE_NAMES):
@@ -140,7 +153,10 @@ def dominant_color(crop_bgr) -> str:
     gray = ~chroma & (v >= 50)
     names[gray & (v >= 170) & (s < 40)] = "white"
     names[gray & ~((v >= 170) & (s < 40))] = "gray"
-    return Counter(names.tolist()).most_common(1)[0][0]
+    winner = Counter(names.tolist()).most_common(1)[0][0]
+    if winner in ("black", "gray", "brown") and red_share >= VIVID_RED_SHARE:
+        return "red"
+    return winner
 
 
 # --------------------------------------------------------------- detector

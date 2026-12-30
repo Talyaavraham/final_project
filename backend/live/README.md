@@ -126,6 +126,18 @@ python live/eval_alerts.py --gt eval/ground_truth_uca.json live/data/labels.json
 
 **על הדאטה:** ב-`eval/ground_truth_uca.json` יש 107 סרטוני UCF-Crime עם תרחישי knife, weapon, fire, snatch ו-package. הסרטונים עצמם (Robbery, Arson…) לא נמצאים בריפו, ומורידים אותם עם `eval/fetch_ucf.py`. סרטוני Part-4 שכבר יש אצלכן (Shoplifting/Stealing/Vandalism) כמעט לא כוללים סכין, אש או חטיפת תיק. לכן לתרחישים האלה צריך את הסרטונים האחרים, או סרטונים שתצלמו.
 
+## ציון משוקלל מול תנאי סף (`weighted.py`)
+אותם תנאים של הכללים, אבל כל תנאי הוא מספר בין 0 ל-1, ומתריעים כשהסכום המשוקלל עובר סף:
+
+`ציון = w1·חפץ + w2·קרבת היד + w3·גובה היד + w4·תנועה משותפת + w5·עקביות`
+
+```bash
+python live/weighted.py train   --gt eval/ground_truth_train.json --perception DIR_TRAIN --scenario weapon --out live/models/weighted_weapon.json
+python live/weighted.py compare --train-gt eval/ground_truth_train.json --train-perception DIR_TRAIN \
+    --gt eval/ground_truth_uca.json --perception DIR_TEST --model live/models/weighted_weapon.json --name weighted_weapon
+```
+המשקלים והספים נבחרים רק על סרטוני האימון. ב-Colab: `live/colab_weighted.ipynb`, בלי GPU, על התפיסה ששמורה ב-Drive.
+
 ## live_view.py
 
 לכל פריים: מודל pose (`yolov8n-pose.pt`, 17 נקודות לכל אדם, עם מעקב ByteTrack) וגלאי אובייקטים
