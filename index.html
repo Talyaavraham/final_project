@@ -1895,6 +1895,7 @@ function stopCamera(keepView){
   drawLive();
   $('camStart').innerHTML = ic('play') + 'התחל';
   $('liveDot').classList.remove('green');
+  clearAlarm();
   setStatus('');
   if (!keepView) $('livePlaceholder').style.display = 'flex';
 }
@@ -2116,11 +2117,19 @@ function snapshot(a, out){
   return c.toDataURL('image/jpeg', 0.8);
 }
 
+const ALARM_MS = 3000;      // the red frame goes off this long after the last alert
+let alarmTimer = 0;
+function clearAlarm(){
+  clearTimeout(alarmTimer);
+  $('liveWrap').classList.remove('alarm');
+}
+
 function onAlert(a, out){
   live.alerts.unshift({ ...a, time: new Date(), img: snapshot(a, out) });
   beep();
   const wrap = $('liveWrap');
-  wrap.classList.remove('alarm'); void wrap.offsetWidth; wrap.classList.add('alarm');
+  clearAlarm(); void wrap.offsetWidth; wrap.classList.add('alarm');      // off and on: the blink starts again
+  alarmTimer = setTimeout(clearAlarm, ALARM_MS);
   renderAlerts();
 }
 
