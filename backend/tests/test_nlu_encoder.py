@@ -58,7 +58,8 @@ def test_model_saying_nothing_keeps_the_partial_rule(monkeypatch):
     text = "שני אנשים הולכים מכות"
     u = understand(monkeypatch, text, kind="none", kind_p=0.95)
     assert u["kind"] == "person"                              # parse() then asks before running it
-    u = understand(monkeypatch, "תתריע אם יש אקדח", kind="none", kind_p=0.95)
+    # not "תתריע אם יש אקדח": since 2026-12-30 that is a short request and never reaches the model
+    u = understand(monkeypatch, "תתריע אם יש אקדח על השולחן", kind="none", kind_p=0.95)
     assert u["kind"] == "none"                                # no left-out words: the model decides
 
 

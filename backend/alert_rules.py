@@ -90,6 +90,34 @@ OBJECT_WORDS = {
     "dog": ["dog", "כלב"],
     "cat": ["cat", "חתול"],
 }
+# Hebrew names (and a few English synonyms) of the other classes the detector knows. Used only for short
+# requests (short_request: "מכונית", "תחפש כיסא", "יש אופניים בחדר"), where the word can only be what to look
+# for. In a full sentence it may be just the scenery ("מישהו יושב על כיסא"), so parse_rules does not use them.
+SHORT_OBJECT_WORDS = {
+    "car": ["מכונית", "מכוניות", "רכב", "רכבים", "אוטו", "vehicle"],
+    "bicycle": ["אופניים", "bike"], "motorcycle": ["אופנוע", "אופנועים", "motorbike"],
+    "truck": ["משאית", "משאיות"], "bus": ["אוטובוס", "אוטובוסים"], "train": ["רכבת", "רכבות"],
+    "airplane": ["מטוס", "מטוסים", "plane"], "boat": ["סירה", "סירות"], "traffic light": ["רמזור", "רמזורים"],
+    "fire hydrant": ["ברז כיבוי"], "stop sign": ["תמרור עצור"], "parking meter": ["מדחן"],
+    "bench": ["ספסל", "ספסלים"], "bird": ["ציפור", "ציפורים"], "dog": ["כלבה", "כלבים"], "cat": ["חתולה", "חתולים"],
+    "horse": ["סוס", "סוסים"], "sheep": ["כבשה", "כבשים"], "cow": ["פרה", "פרות"], "elephant": ["פיל", "פילים"],
+    "bear": ["דוב", "דובים"], "zebra": ["זברה", "זברות"], "giraffe": ["גירפה"], "tie": ["עניבה", "עניבות"],
+    "frisbee": ["פריזבי"], "skis": ["מגלשיים"], "snowboard": ["סנובורד"], "sports ball": ["כדור", "כדורים", "ball"],
+    "kite": ["עפיפון", "עפיפונים"], "baseball glove": ["כפפת בייסבול"], "skateboard": ["סקייטבורד"],
+    "surfboard": ["גלשן", "גלשנים"], "tennis racket": ["מחבט טניס"], "wine glass": ["כוס יין"],
+    "fork": ["מזלג", "מזלגות"], "spoon": ["כף", "כפית", "כפיות"], "bowl": ["קערה", "קערות"],
+    "banana": ["בננה", "בננות"], "apple": ["תפוח", "תפוחים"], "sandwich": ["סנדוויץ", "כריך"],
+    "orange": ["תפוז", "תפוזים"], "broccoli": ["ברוקולי"], "carrot": ["גזר"], "hot dog": ["נקניקיה", "נקניקייה"],
+    "pizza": ["פיצה"], "donut": ["סופגניה", "סופגנייה", "דונאט"], "cake": ["עוגה", "עוגות"],
+    "chair": ["כיסא", "כסא", "כיסאות", "כסאות"], "couch": ["ספה", "ספות", "sofa"], "potted plant": ["עציץ", "עציצים", "plant"],
+    "bed": ["מיטה", "מיטות"], "dining table": ["שולחן", "שולחנות", "table"], "toilet": ["אסלה", "שירותים"],
+    "tv": ["טלוויזיה", "טלויזיה", "מסך", "television", "monitor"], "laptop": ["מחשב", "מחשבים", "computer"],
+    "mouse": ["עכבר"], "remote": ["שלט", "שלט רחוק"], "keyboard": ["מקלדת", "מקלדות"],
+    "microwave": ["מיקרוגל"], "oven": ["תנור"], "toaster": ["טוסטר", "מצנם"], "sink": ["כיור"],
+    "refrigerator": ["מקרר", "fridge"], "clock": ["שעון", "שעונים"], "vase": ["אגרטל"],
+    "teddy bear": ["דובי"], "hair drier": ["מייבש שיער", "פן"], "toothbrush": ["מברשת שיניים"],
+    "bag": ["תיקים"], "bottle": ["בקבוקים"], "cup": ["כוסות"], "book": ["ספרים"], "cell phone": ["טלפונים"],
+}
 RAISE_WORDS = ["raise", "raises", "raising", "raised", "lift", "lifts", "lifting", "swing", "swings",
                "swinging", "wave", "waves", "waving", "brandish", "brandishes", "brandishing",
                "מרים", "מרימה", "מרימים", "הרים", "הרימה", "להרים", "מניף", "מניפה", "הניף", "להניף",
@@ -154,6 +182,8 @@ HE_NAMES = {"knife": "סכין", "gun": "נשק", "fire": "אש", "smoke": "עש
             "scissors": "מספריים", "bottle": "בקבוק", "cup": "כוס", "baseball bat": "מחבט",
             "laptop": "מחשב נייד", "book": "ספר", "bag": "תיק", "umbrella": "מטריה",
             "dog": "כלב", "cat": "חתול"}
+HE_NAMES.update({c: w[0] for c, w in SHORT_OBJECT_WORDS.items() if c not in HE_NAMES})
+HE_NAMES.update({"mouse": "עכבר מחשב", "remote": "שלט רחוק", "spoon": "כף או כפית"})
 EN_NAMES = {"cell phone": "phone", "baseball bat": "bat"}
 HEB_NUM = {"אחד": 1, "אחת": 1, "שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2, "שלושה": 3, "שלוש": 3,
            "ארבעה": 4, "ארבע": 4, "חמישה": 5, "חמש": 5, "שישה": 6, "שש": 6, "שבעה": 7, "שבע": 7,
@@ -217,7 +247,7 @@ def parse_people(text: str) -> Optional[int]:
     """the number of people a rule alerts from: "more than 3 people" -> 4,
     "at least 3" / "3 or more" / "3 אנשים ומעלה" -> 3. None = no number."""
     t = text.lower()
-    n = _number_before(t, r"people|persons|אנשים|איש|בני אדם")
+    n = _number_before(t, r"people|persons|men|women|children|kids|אנשים|איש|בני אדם|גברים|נשים|ילדים|ילדות")
     if n is None:
         # "יש כבר מעל 4 בחדר": the number right after "more than", the people named elsewhere
         m = re.search(MORE_THAN + r"\s*-?\s*(\d+|" + "|".join(HEB_NUM) + r")(?![\w֐-׿])(?!\s*" + TIME_UNIT + ")", t)
@@ -227,6 +257,76 @@ def parse_people(text: str) -> Optional[int]:
     if re.search(MORE_THAN, t) and not re.search(AT_LEAST, t):
         return int(n) + 1
     return int(n)
+
+
+# ------------------------------------------------------------------ short requests
+# "אישה", "תחפש איש", "מכונית", "יש כיסא בחדר": only who / what to look for, with nothing said about it. The
+# keyword parser wants a word of presence next to a person, and the language model learnt from full sentences
+# and answers "none", so these are read here, before both. Every word must be known, otherwise (an action, a
+# "לא", a second object) the sentence goes on to them as before.
+SHORT_PEOPLE = PEOPLE_WORDS + ["בן אדם", "בני אדם", "גבר", "גברים", "נשים", "ילד", "ילדה", "ילדים", "ילדות",
+                               "תינוק", "תינוקת", "נער", "נערה", "בחור", "בחורה",
+                               "men", "women", "guy", "boy", "girl", "child", "children", "kid", "kids", "baby", "human"]
+SHORT_FILLER = set("""תחפש תחפשי חפש חפשי לחפש תמצא תמצאי מצא מצאי תזהה תזהי זהה זהי לזהות תראה תראי תתריע תתריעי
+    התרע התריעי תודיע תודיעי לי את על אם כש כאשר יש כשיש שיש כשרואים רואה רואים אתה מופיע מופיעה מופיעים נכנס נכנסת נכנסים מגיע מגיעה
+    בחדר לחדר בפריים לפריים בתמונה במצלמה פה כאן בבקשה
+    find search look detect show alert notify warn tell me us for when if there is are a an any the see you appears
+    enters in room frame view please""".split())
+# the pose model sees a person, not who they are: said when the request names it
+WHO_WORDS = ["איש", "אישה", "man", "woman"] + [w for w in SHORT_PEOPLE if w not in PEOPLE_WORDS
+                                               and w not in ("בן אדם", "בני אדם", "human")]
+
+
+def _short_words():
+    """[(words of the phrase, class)], longest phrase first; "person" for people."""
+    out = [(w, c) for d in (OBJECT_WORDS, SHORT_OBJECT_WORDS) for c, ws in d.items() for w in ws]
+    out += [(c, RENAME.get(c, c)) for c in COCO + SECURITY if c != "person"]
+    out += [(w, "person") for w in SHORT_PEOPLE]
+    return sorted({(tuple(w.split()), c) for w, c in out}, key=lambda x: (-len(x[0]), x))
+
+
+_SHORT = _short_words()
+
+
+def _read_short(tokens):
+    """-> (the classes named, the words that are neither a class nor filler)"""
+    found, unknown, i = [], [], 0
+    while i < len(tokens):
+        hit = None
+        for exact in (True, False):          # "שלט" is a remote before it is ש + "לט"
+            for parts, cls in _SHORT:
+                here = tokens[i:i + len(parts)]
+                if len(here) < len(parts):
+                    continue
+                if tuple(here) == parts or (not exact and (
+                        _has(here, " ".join(parts)) or (len(parts) == 1 and here[0] == parts[0] + "s"))):
+                    hit = (len(parts), cls)
+                    break
+            if hit or tokens[i] in SHORT_FILLER:
+                break
+        if hit:
+            if hit[1] not in found:
+                found.append(hit[1])
+            i += hit[0]
+            continue
+        if tokens[i] not in SHORT_FILLER:
+            unknown.append(tokens[i])
+        i += 1
+    return found, unknown
+
+
+def short_request(text, classes=None):
+    """{"kind", "object", "hands"} when the text only names one thing to look for, else None."""
+    found, unknown = _read_short(tokenize(text))
+    if found == ["person"] and parse_people(text):           # "שני גברים": the number is read by parse_people
+        unknown = [w for w in unknown if not w.isdigit() and w not in HEB_NUM]
+    if unknown or len(found) != 1:
+        return None
+    if found[0] == "person":
+        return {"kind": "person", "object": "", "hands": 0}
+    if found[0] not in set(classes or DEFAULT_CLASSES):
+        return None
+    return {"kind": "object", "object": found[0], "hands": 0}
 
 
 def make_rule(text, kind, obj="", min_people=1, duration=None, cooldown=None,
@@ -455,6 +555,11 @@ def _understand(text, classes=None):
     """-> {"kind", "object", "hands", "source", "confidence", "why"}. "why" records what each part saw and
     which one decided, so a rule can be traced back: the keyword parser's reading, the language model's
     probabilities, the thresholds used, and a short reason code."""
+    short = short_request(text, classes)
+    if short:
+        return {**short, "source": "rules", "confidence": None,
+                "why": {"keywords": short, "model": None, "thresholds": None,
+                        "decided": "keywords: a short request, only what to look for"}}
     kw = parse_rules(text, classes)
     k = {"kind": kw["kind"], "object": kw["object"], "hands": kw.get("hands", 0)} if kw else None
     why = {"keywords": k, "model": None, "thresholds": None, "decided": ""}
@@ -565,6 +670,32 @@ def partial_note(words, rule, he=True):
     return f"I can't detect {w} yet, so I'd only alert when {label[:1].lower() + label[1:]}. Turn it on like that?"
 
 
+# what people ask for that no rule sees, besides PARTIAL_WORDS. Only used to say why a request was refused.
+NOT_SEEN = {"יושב", "יושבת", "יושבים", "עומד", "עומדת", "עומדים", "הולך", "הולכת", "הולכים", "ישן", "ישנה",
+            "מעשן", "מעשנת", "זז", "זזה", "אוכל", "אוכלת", "שותה", "מדבר", "מדברת", "תנועה",
+            "sits", "sitting", "stands", "standing", "walks", "walking", "sleeps", "sleeping", "smokes", "smoking",
+            "moves", "moving", "eats", "eating", "drinks", "drinking", "talks", "talking", "movement"}
+
+
+def refusal(text, he=True):
+    """why a request was not understood, naming the words that stopped it."""
+    tokens = tokenize(text)
+    seen = partial_words(text)
+    moving = [w for w in seen if w in RUN_WORDS + APPROACH_WORDS]
+    seen = [w for w in seen if w not in moving] + [t for t in tokens if t in NOT_SEEN]
+    q = lambda ws: ", ".join(f'"{w}"' for w in ws)
+    if seen:
+        return f"את {q(seen)} אני עוד לא יודעת לזהות." if he else f"I can't detect {q(seen)} yet."
+    if moving:
+        return (f"את {q(moving)} אני יודעת לזהות רק כשאדם רץ או מתקרב לאדם אחר." if he else
+                f"I can only detect {q(moving)} when a person runs or comes up to another person.")
+    unknown = _read_short(tokens)[1]
+    if 0 < len(unknown) <= 2:                # more than that: the whole sentence is new, not a word in it
+        return (f"לא הבנתי את {q(unknown)}, או שאני עוד לא יודעת לזהות את זה 🤔" if he else
+                f"I didn't understand {q(unknown)}, or I can't detect that yet 🤔")
+    return "את זה אני עוד לא יודעת לזהות, או שלא הבנתי 🤔" if he else "I can't detect that yet, or I didn't understand 🤔"
+
+
 def parse(text: str, classes=None) -> dict:
     """-> {"rule": rule, "source"} or {"rule": None, "reason", "source"}"""
     classes = list(classes or DEFAULT_CLASSES)
@@ -579,18 +710,26 @@ def parse(text: str, classes=None) -> dict:
 
 def _parse(text, classes, he, u):
     if u.get("missing") == "object":
+        named = [c for c in _read_short(tokenize(text))[0] if c != "person" and c in classes]
+        if named:                            # "מישהו מחזיק מזלג": the detector knows it, this sentence does not use it
+            o = HE_NAMES.get(named[0], named[0]) if he else EN_NAMES.get(named[0], named[0])
+            return {"rule": None, "source": u["source"], "reason":
+                    f"{o} אני יודעת לזהות, אבל לא במשפט כזה. אפשר לבקש רק \"{o}\", ואתריע כשרואים {o}." if he else
+                    f"I can detect a {o}, but not in a sentence like this. Ask just for \"{o}\" and I'll alert when it is in view."}
         return {"rule": None, "source": u["source"], "reason":
                 "הבנתי שמדובר בחפץ, אבל זה לא חפץ שהגלאי מכיר" if he else
                 "I understood this is about an object, but not one the detector knows"}
     if u["kind"] == "none":
-        return {"rule": None, "source": u["source"], "reason":
-                "את זה אני עוד לא יודעת לזהות, או שלא הבנתי 🤔" if he else "I can't detect that yet, or I didn't understand 🤔"}
+        return {"rule": None, "source": u["source"], "reason": refusal(text, he)}
     if u["kind"] in NEEDS_OBJECT and u["object"] not in set(classes):
         return {"rule": None, "source": u["source"], "reason":
                 f"הגלאי לא מכיר \"{u['object']}\"" if he else f"the detector does not know \"{u['object']}\""}
     rule = make_rule(text, u["kind"], u["object"], parse_people(text) or 1, parse_duration(text),
                      source=u["source"], hands=u["hands"] or 2)
     rule["confidence"] = u["confidence"]
+    if rule["kind"] == "person" and _any(tokenize(text), WHO_WORDS):
+        rule["description"] += (". אני רואה שיש אדם, אבל לא אם זה גבר, אישה או ילד, אז אתריע על כל אדם" if he else
+                                ". I can see a person, but not whether it is a man, a woman or a child, so I'll alert on anyone")
     out = {"rule": rule, "source": u["source"]}
     left_out = partial_words(text, rule)
     if left_out:
