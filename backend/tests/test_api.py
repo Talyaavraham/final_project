@@ -169,3 +169,25 @@ def test_partial_rule_waits_for_a_yes(client):
 def test_what_the_normal_search_answers_better_is_not_an_action(client):
     for text in ("מכונית מתקרבת", "a dog running", "מצא איש שרץ עם כלב"):
         assert client.post("/events", json={"video": "x.mp4", "text": text}).json() == {"event": False}, text
+
+
+def test_an_ordered_request_in_the_camera_and_in_a_recorded_video(client, tmp_path, monkeypatch):
+    import main
+    from tests.test_sequences import RULE, WALK, scene
+    main.live.rules.clear()
+    r = client.post("/live/rules", json={"text": RULE}).json()
+    assert r["new"] and r["rule"]["kind"] == "sequence" and "pending" not in r
+    assert client.post("/live/rules", json={"text": RULE}).json()["new"] is False
+    main.live.rules.clear()
+
+    out = tmp_path / "x.jsonl"                       # the video as if it was already analysed
+    lines = [{"fps": main.EVENT_FPS, "w": 1280, "h": 720}]
+    lines += [{"t": 0.2 * i, "persons": p, "objects": o} for i, (p, o) in enumerate(scene(WALK, range(20, 30), 35))]
+    out.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    monkeypatch.setattr(main, "_perception_path", lambda video: str(out))
+    monkeypatch.setattr(main, "video_path", lambda video: str(out))
+    res = client.post("/events", json={"video": "x.mp4", "text": RULE, "dev": True}).json()
+    assert res["status"] == "ready" and res["total"] == 1
+    m = res["results"][0]
+    assert m["t"] < 2.5 and m["t"] + m["dur"] > m["best_t"] > 4       # the moment shown starts at the first step
+    assert client.post("/events", json={"video": "x.mp4", "text": "יש מכונית ואז יש כלב"}).json() == {"event": False}

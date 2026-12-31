@@ -2251,6 +2251,8 @@ const CHECK_HE = [
   [/^not theirs \(owner\)$/, () => 'לא שלו (הבעלים)'],
   [/^moved since taken \(heights\)$/, () => 'כמה זז מאז שנלקח (גבהי-גוף)'],
   [/^rule$/, () => 'הכלל מתקיים'],
+  [/^step (\d+) done$/, n => `שלב ${n} קרה`],
+  [/^step (\d+): (.+)$/, (n, c) => `שלב ${n}: ${heCheck(c)}`],
 ];
 const heCheck = n => { for (const [re, f] of CHECK_HE) { const m = n.match(re); if (m) return f(...m); } return n; };
 const DECIDED_HE = [
@@ -2264,6 +2266,7 @@ const DECIDED_HE = [
   [/^model: no keyword/, 'מודל השפה (מילות המפתח לא מצאו כלום)'],
   [/^model: a snatch/, 'מודל השפה: חטיפה בלי חפץ ברור'],
   [/^nobody/, 'אף אחד לא היה בטוח'],
+  [/^sequence/, 'המשפט חולק לשלבים, וכל שלב הובן בנפרד'],
 ];
 const heDecided = d => (DECIDED_HE.find(([re]) => re.test(d || '')) || [0, d || ''])[1];
 const chkHtml = c => `<span class="chk ${c[3] ? 'ok' : 'no'}">${c[3] ? '✓' : '✗'} ${esc(heCheck(c[0]))}: <b class="ltrv">${fmtV(c[1])}</b>${c[2] ? ` <span class="need">(צריך <span class="ltrv">${esc(c[2])}</span>)</span>` : ''}</span>`;
@@ -2445,6 +2448,11 @@ function devAlert(a, out){
 function devRuleAdded(r){
   if (!dev.on || !r) return;
   const w = r.why || {}, m = w.model, t = w.thresholds || {};
+  if (w.steps) {
+    logLine('rule', `כלל חדש: "${esc(r.text)}" → ${esc(r.label)} · ${esc(heDecided(w.decided))}: ` +
+      w.steps.map((s, i) => `שלב ${i + 1} "${esc(s.text)}" (${esc(heDecided(s.decided))})`).join(', '));
+    return;
+  }
   logLine('rule', `כלל חדש: "${esc(r.text)}" → ${esc(r.label)} · מילות מפתח: ${w.keywords ? esc(w.keywords.kind + (w.keywords.object ? ' / ' + w.keywords.object : '')) : 'כלום'}` +
     (m ? ` · מודל השפה: <span class="ltrv">${esc(m.kind)} ${(+m.kind_p).toFixed(2)}, ${esc(m.object || '-')} ${(+m.object_p).toFixed(2)}</span> (סף <span class="ltrv">${t.sure}</span>)` : ' · מודל השפה: לא נשאל') +
     ` · הוחלט: ${esc(heDecided(w.decided))}`);

@@ -56,6 +56,11 @@ def explain_rule(rule):
     why = rule.get("why") or {}
     lines = [f'rule {rule["id"]}: "{rule["text"]}"  ->  {rule["label"]}  '
              f'(kind {rule["kind"]}, object {rule["object"] or "-"}, for {rule["duration"]}s)']
+    for i, s in enumerate(rule.get("steps") or []):
+        lines.append(f'   step {i + 1}: {s["label"]}  (kind {s["kind"]}, object {s["object"] or "-"})')
+    if rule.get("steps"):
+        lines.append(f'   up to {rule["window"]:g}s between steps')
+        return lines + [f'   decided by: {why.get("decided") or rule.get("source")}']
     k = why.get("keywords")
     lines.append("   keywords read: " + (f'{k["kind"]} / {k["object"] or "-"}' if k else "nothing"))
     m = why.get("model")

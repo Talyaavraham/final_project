@@ -2,7 +2,7 @@
 Live alert rules: a sentence (Hebrew / English) -> a rule, and the rule
 evaluated frame by frame on what the pose model and the detectors see.
 
-A rule is one of seven kinds:
+A rule is one of these kinds:
 
     object        an object appears in the frame         "alert me if there is a knife"
     hold          a person holds an object               "מישהו מחזיק טלפון"
@@ -15,6 +15,10 @@ A rule is one of seven kinds:
                   was standing (not fire that was there from the start)
     snatch        someone takes an object that is not     "מישהו חוטף תיק"
                   theirs (it has another owner, or was left alone) and carries it away
+
+    run / approach   a person runs / comes up to another person
+    sequence      several of the above, one after the other   "מתקרב לאדם אחר ואז מרים סכין"
+                  (by the same person; see "sequences" below)
 
 "Holds" = a wrist keypoint is on (near) the object's box. Detectors flicker
 on small objects like knives, so a wrist that touched the object keeps it for
@@ -39,6 +43,8 @@ KINDS = ["object", "hold", "raise_object", "hands_up", "person", "ignite", "snat
 # object), no new model. The object is optional: "מישהו רץ" / "מישהו רץ עם אקדח".
 OPTIONAL_OBJECT = {"run", "approach"}
 NEEDS_OBJECT = {"object", "hold", "raise_object", "snatch"}
+# kinds that are about one person who does it: in a sequence the same person must do all of them
+SAME_PERSON = {"hold", "raise_object", "hands_up", "run", "approach", "ignite", "snatch"}
 
 DEFAULT_DURATION = {"run": 0.6, "approach": 0.0, "object": 0.5, "hold": 1.0, "raise_object": 0.4, "hands_up": 1.0, "person": 1.0,
                     "ignite": 0.5, "snatch": 0.3}
@@ -354,6 +360,8 @@ def make_rule(text, kind, obj="", min_people=1, duration=None, cooldown=None,
 
 def _what(rule, hebrew):
     """the event in a few words: 'someone raises a knife' / 'מישהו מרים סכין'."""
+    if rule["kind"] == "sequence":
+        return _sequence_what(rule, hebrew)
     o, k, n = rule["object"], rule["kind"], rule["min_people"]
     o = HE_NAMES.get(o, o) if hebrew else EN_NAMES.get(o, o)
     if hebrew:
@@ -520,6 +528,8 @@ def thresholds(encoder):
 
 def rule_objects(rule):
     """the detector classes a rule needs (what the live server must detect)."""
+    if rule["kind"] == "sequence":
+        return set().union(*(rule_objects(s) for s in rule["steps"]))
     if rule["kind"] == "ignite":
         return set(FIRE_CHOICES.get(rule.get("object") or "fire_or_smoke"))
     if rule.get("object") in FIRE_CHOICES:
@@ -696,10 +706,137 @@ def refusal(text, he=True):
     return "את זה אני עוד לא יודעת לזהות, או שלא הבנתי 🤔" if he else "I can't detect that yet, or I didn't understand 🤔"
 
 
+# ------------------------------------------------------------------ sequences: "X and then Y"
+# "מישהו מתקרב לאדם אחר ואז מרים סכין": the sentence is cut at the words of order and every part is read on its
+# own, exactly like a sentence with one condition (keywords + language model), so a step can be any kind of rule.
+# A sentence without a word of order never gets here. A plain "ו" is not one: "רץ ומרים סכין" says nothing about
+# which comes first.
+SEQUENCE_WINDOW = 10.0           # s from the end of one step to the start of the next, unless the sentence says
+THEN = re.compile(r"[\s,.;]*(?<!\w)(?:ואז|ו?אחר[ -]כך|ו?אחרי זה|ו?אחרי כן|ו?לאחר מכן|"
+                  r"(?:and )?then|(?:and )?after that|(?:and )?afterwards|followed by)(?!\w)[\s,]*", re.I)
+WITHIN = re.compile(r"[\s,]*(?<!\w)(?:בתוך|תוך|within)\s+(?:(\d+(?:\.\d+)?|" + "|".join(HEB_NUM) + r")\s+)?"
+                    r"(שניות|שנייה|שניה|דקות|דקה|seconds?|secs?|minutes?)(?!\w)", re.I)
+# "if someone raises a knife then alert me": what to do, not another step
+ALERT_WORDS = {"תתריע", "תתריעי", "התרע", "התריעי", "תודיע", "תודיעי", "תגיד", "תגידי", "תשלח", "תשלחי", "שלח", "שלחי",
+               "תצפצף", "תצפצפי", "התראה", "התרעה", "alert", "notify", "tell", "warn", "send", "beep"}
+PRONOUNS = {"הוא", "היא", "הם", "הן", "מיד", "גם", "he", "she", "they", "immediately", "also"}
+IT_WORDS = {"אותו", "אותה", "it"}
+
+
+def split_steps(text):
+    """-> (the parts of an ordered sentence, seconds allowed between them or None). One part = not a sequence."""
+    if not THEN.search(text):
+        return [text], None
+    window = None
+    m = WITHIN.search(text)
+    if m:
+        n = float(HEB_NUM.get((m.group(1) or "1").lower()) or m.group(1) or 1)
+        window = n * (60 if m.group(2).lower().startswith(("דק", "min")) else 1)
+        text = text[:m.start()] + " " + text[m.end():]
+    parts = [p.strip(" ,.;") for p in THEN.split(text)]
+    parts = [p for p in parts if tokenize(p) and not set(tokenize(p)) & ALERT_WORDS or p is parts[0]]
+    return [p for p in parts if tokenize(p)], window
+
+
+def _step_text(part, last_object, he):
+    """a later part made a sentence of its own: "מרים אותה" (after a knife) -> "מישהו מרים סכין"."""
+    words = part.split()
+    while len(words) > 1 and words[0].lower() in PRONOUNS:
+        words = words[1:]
+    if last_object and not (set(_read_short(tokenize(part))[0]) - {"person"}):
+        name = HE_NAMES.get(last_object, last_object) if he else "the " + EN_NAMES.get(last_object, last_object)
+        words = [name if w.lower().strip(",.") in IT_WORDS and not _any(tokenize(" ".join(words[i + 1:i + 2])), PEOPLE_WORDS)
+                 else w for i, w in enumerate(words)]
+    part = " ".join(words)
+    tokens = tokenize(part)
+    if not _any(tokens, HOLDER_WORDS + MOVING_PEOPLE + PRESENCE_WORDS + MOVER_WORDS) and _read_short(tokens)[1]:
+        part = ("מישהו " if he else "someone ") + part         # "מחזיק סכין" needs someone who holds
+    return part
+
+
+def _parse_sequence(text, classes, he):
+    """the answer of parse() for an ordered sentence, or None when it is not one (or no part of it is a rule)."""
+    parts, window = split_steps(text)
+    if len(parts) < 2:
+        return None
+    steps, left_out, missing, notes, whys, last_object = [], [], [], [], [], ""
+    for part in parts:
+        t = _step_text(part, last_object, he)
+        u = understand(t, classes)
+        one = _parse(t, classes, he, u)
+        whys.append({"text": part, **(u.get("why") or {})})
+        rule = one["rule"]
+        if not rule:
+            missing.append(part)
+            continue
+        left_out += [w for w in one.get("partial", []) if w not in left_out]
+        extra = rule["description"][len(describe(rule, he)):]        # "I cannot tell a woman from a man"
+        if extra and extra not in notes:
+            notes.append(extra)
+        last_object = rule["object"] or last_object
+        steps.append(rule)
+    if not steps:
+        return None
+    why = {"keywords": None, "model": None, "thresholds": None, "steps": whys,
+           "decided": "sequence: each step was read on its own"}
+    rule = make_sequence(text, steps, window) if len(steps) > 1 else {**steps[0], "text": text}
+    rule["description"] += "".join(notes) if len(steps) > 1 else ""
+    rule["why"] = why
+    out = {"rule": rule, "source": rule["source"], "why": why}
+    if missing or left_out:                  # a step no rule sees: say which, and ask before running the rest
+        out["partial"] = missing + left_out
+        out["note"] = partial_note(out["partial"], rule, he)
+    return out
+
+
+def make_sequence(text, steps, window=None, cooldown=None, source=None):
+    """a rule that fires when `steps` (rules of the other kinds) happen one after the other."""
+    he = is_hebrew(text)
+    rule = {"id": uuid.uuid4().hex[:8], "text": text, "kind": "sequence", "object": "", "min_people": 1, "hands": 0,
+            "steps": steps, "window": min(600.0, max(1.0, float(window or SEQUENCE_WINDOW))),
+            "duration": sum(s["duration"] for s in steps),
+            "cooldown": float(cooldown) if cooldown is not None else DEFAULT_COOLDOWN,
+            "source": source or "+".join(sorted({x for s in steps for x in s["source"].split("+")})), "confidence": None,
+            "lang": "he" if he else "en"}
+    rule["description"] = describe(rule, he) + _sequence_terms(rule, he)
+    rule["label"] = short_label(rule, he)
+    return rule
+
+
+def _sequence_terms(rule, he):
+    same = sum(s["kind"] in SAME_PERSON or (i == 0 and s["kind"] == "person" and s["min_people"] == 1)
+               for i, s in enumerate(rule["steps"])) > 1
+    w = f"{rule['window']:g}"
+    if he:
+        return f" ({'אותו אדם, ' if same else ''}עד {w} שניות בין שלב לשלב)"
+    return f" ({'the same person, ' if same else ''}up to {w} seconds between steps)"
+
+
+def _sequence_what(rule, hebrew):
+    out = []
+    for i, s in enumerate(rule["steps"]):
+        w = _what(s, hebrew)
+        if i and s["kind"] == "person" and s["min_people"] == 1:
+            w = "עוד אדם נכנס לפריים" if hebrew else "another person comes into view"
+        elif i:
+            w = w.removeprefix("מישהו " if hebrew else "someone ")
+        out.append(w)
+    return (" ואז " if hebrew else " and then ").join(out)
+
+
+def rule_key(rule):
+    """two rules with the same key are the same alert."""
+    return (rule["kind"], rule["object"], rule["min_people"], rule.get("hands", 0),
+            tuple(rule_key(s) for s in rule.get("steps", ())), rule.get("window"))
+
+
 def parse(text: str, classes=None) -> dict:
     """-> {"rule": rule, "source"} or {"rule": None, "reason", "source"}"""
     classes = list(classes or DEFAULT_CLASSES)
     he = is_hebrew(text)
+    out = _parse_sequence(text, classes, he)
+    if out:
+        return out
     u = understand(text, classes)
     out = _parse(text, classes, he, u)
     out["why"] = u.get("why")
@@ -869,6 +1006,8 @@ class Evaluator:
         self.objects = ObjectTracker()
         self.state = {}        # (rule id, key) -> [first, last] time the condition was on
         self.fired = {}        # rule id -> last alert time
+        self.did = {}          # (rule id, step) -> [{who, first, last, box, not, used}]: finished steps of sequences
+        self.actors = {}       # key of _ignite / _snatch ("o3") -> the people who did it, in this frame
         self.trace = {}        # last frame: rule id -> {key: [[check, value, need, passed], ...]}
         self._rid = None
 
@@ -1078,7 +1217,7 @@ class Evaluator:
                 if any(t["first"] - PRESENCE_BEFORE <= ht and _box_gap(hb, fb) <= 0.5 * max(1.0, hb[3] - hb[1])
                        for ht, hb in hist):
                     out[f"o{o['tid']}"] = o["box"]
-                    break
+                    self.actors.setdefault(f"o{o['tid']}", set()).add(pid)
             self._note(f"o{o['tid']}", [[f"{o['cls']} seen (detector conf)", o["conf"], "", True],
                                         ["appeared after the stream settled", t["first"] - self.start >= STREAM_SETTLE, "", True],
                                         ["a person was at that spot", f"o{o['tid']}" in out, "", f"o{o['tid']}" in out]])
@@ -1107,7 +1246,108 @@ class Evaluator:
                                        ["moved since taken (heights)", moved, f">= {SNATCH_MOVE}", moved >= SNATCH_MOVE]])
                 if moved >= SNATCH_MOVE:
                     out[f"o{tid}"] = o["box"]
+                    self.actors.setdefault(f"o{tid}", set()).add(pid)
         return out
+
+    # ------------------------------------------------ sequences
+    def _on_since(self, sk, now):
+        """the condition `sk` is on in this frame -> [since when, now] (gaps shorter than self.gap are bridged)."""
+        st = self.state.get(sk)
+        if st is None or now - st[1] > self.gap:
+            st = [now, now]
+        else:
+            st[1] = now
+        self.state[sk] = st
+        return st
+
+    def _step_keys(self, step, i, persons, objects, now):
+        """[(who, not_who, box)] for whom step i is true now. who = None: nobody in particular (an object in view,
+        a number of people); not_who: it cannot be this person (who is also the timing key)."""
+        if step["kind"] == "person" and step["min_people"] == 1:
+            people = [(_pid(p, n), p["box"]) for n, p in enumerate(persons)]
+            self._note("all", [["people seen", len(people), ">= 1", bool(people)]])
+            # first: that person goes on to the next steps. Later: someone else who comes into view.
+            return [(pid, None, box) if i == 0 else (None, pid, box) for pid, box in people]
+        self.actors = {}
+        out = []
+        for key, box in self.conditions(step, persons, objects, now).items():
+            if key == "all":
+                out.append((None, None, box))
+            elif key in self.actors:
+                out += [(pid, None, box) for pid in self.actors[key]]
+            else:
+                out.append((key, None, box))
+        return out
+
+    def _chains(self, rule, upto):
+        """the ways steps 0..upto-1 happened in order: [(who or None, time of the first step, last act)].
+        In order = each step starts after the one before it started, at most `window` s after it ended."""
+        chains = [(a["who"], a["first"], a) for a in self.did.get((rule["id"], 0), [])]
+        for i in range(1, upto):
+            longer = []
+            for a in self.did.get((rule["id"], i), []):
+                for who, start, prev in chains:
+                    if not (prev["first"] < a["first"] <= prev["last"] + rule["window"]):
+                        continue
+                    if who is not None and (a["who"] not in (None, who) or a["not"] == who):
+                        continue
+                    longer.append((a["who"] if who is None else who, start, a))
+            chains = longer
+        return chains
+
+    def _sequence(self, rule, persons, objects, now):
+        """-> (the chain that is complete now or None, progress 0..1). Every step is timed on its own, whether or
+        not the steps before it happened; _chains then looks for finished steps in the right order."""
+        rid, steps, trace = rule["id"], rule["steps"], []
+        going = {}                                       # (step, who) -> how far it is towards its duration
+        longest = max(s["duration"] for s in steps)
+        for i, step in enumerate(steps):
+            self._rid = (rid, i)
+            acts = self.did.setdefault((rid, i), [])
+            for who, not_who, box in self._step_keys(step, i, persons, objects, now):
+                first, last = self._on_since((rid, i, who, not_who), now)
+                going[(i, who)] = max(going.get((i, who), 0.0), min(1.0, (last - first) / step["duration"]) if step["duration"] else 1.0)
+                if last - first < step["duration"]:
+                    continue
+                act = next((a for a in acts if (a["who"], a["not"], a["first"]) == (who, not_who, first)), None)
+                if act is None:
+                    act = {"who": who, "not": not_who, "first": first, "used": False}
+                    acts.append(act)
+                act.update(last=now, box=box)
+            self.did[(rid, i)] = [a for a in acts if now - a["last"] <= rule["window"] + longest + self.gap]
+            trace.append(self.trace.pop((rid, i), {}))
+        self._rid = rid
+        n = len(steps)
+        # the last step may finish a moment before a step it followed is long enough to count
+        done = next((c for c in self._chains(rule, n) if not c[2]["used"] and now - c[2]["last"] <= longest), None)
+        best, behind = 0.0, {}                           # behind: who (None = nobody yet) -> steps done
+        for k in range(1, n + 1):
+            for who, _start, act in self._chains(rule, k):
+                if k == n or now - act["last"] <= rule["window"]:
+                    behind[who] = k
+                    best = max(best, float(k))
+        for (i, who), part in going.items():
+            if i < n and (i == 0 or max(behind.get(who, 0), behind.get(None, 0)) == i
+                          or (who is None and i in behind.values())):
+                best = max(best, i + part)
+        if self.trace_on:
+            self._note_sequence(rule, persons, trace, behind)
+        return done, min(1.0, best / n)
+
+    def _note_sequence(self, rule, persons, trace, behind):
+        """per person: the steps already done, then the checks of the step they are at."""
+        n = len(rule["steps"])
+        for pid in [_pid(p, i) for i, p in enumerate(persons)] or ["all"]:
+            k = max(behind.get(pid, 0), behind.get(None, 0))
+            checks = [[f"step {i + 1} done", True, "", True] for i in range(k)]
+            if k < n:
+                here = trace[k]
+                own = here.get(str(pid))
+                for c in own if own is not None else [c for key, cs in here.items() if key[0] in "ao" for c in cs]:
+                    if c[0] != "rule":
+                        checks.append([f"step {k + 1}: {c[0]}", *c[1:]])
+                checks.append([f"step {k + 1} done", False, "", False])
+            self._note(pid, checks)
 
     # ------------------------------------------------ one frame
     def step(self, rules, persons, objects, now):
@@ -1134,14 +1374,19 @@ class Evaluator:
         for r in rules:
             best = 0.0
             self._rid = r["id"]
+            if r["kind"] == "sequence":
+                chain, best = self._sequence(r, persons, objects, now)
+                if chain and now - self.fired.get(r["id"], -1e9) >= r["cooldown"]:
+                    who, start, act = chain
+                    act["used"] = True                   # one alert for each time the last step is done
+                    self.fired[r["id"]] = now
+                    alerts.append({"rule": r["id"], "kind": r["kind"], "object": "", "description": r["description"],
+                                   "label": r["label"], "text": r["text"], "person": who, "box": act["box"],
+                                   "since": start})
+                progress[r["id"]] = round(best, 2)
+                continue
             for key, box in self.conditions(r, persons, objects, now).items():
-                sk = (r["id"], key)
-                st = self.state.get(sk)
-                if st is None or now - st[1] > self.gap:
-                    st = [now, now]
-                else:
-                    st[1] = now
-                self.state[sk] = st
+                st = self._on_since((r["id"], key), now)
                 held = st[1] - st[0]
                 best = max(best, min(1.0, held / r["duration"]) if r["duration"] > 0 else 1.0)
                 if held >= r["duration"] and now - self.fired.get(r["id"], -1e9) >= r["cooldown"]:
@@ -1153,4 +1398,6 @@ class Evaluator:
             progress[r["id"]] = round(best, 2)
         # forget conditions that went away long ago
         self.state = {k: v for k, v in self.state.items() if now - v[1] <= self.gap}
+        ids = {r["id"] for r in rules}
+        self.did = {k: v for k, v in self.did.items() if k[0] in ids}
         return alerts, progress

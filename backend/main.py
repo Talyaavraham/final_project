@@ -521,6 +521,7 @@ async def live_phone_ws(ws: WebSocket):
 # cache live/eval_alerts.py uses); then any action rule is answered in seconds.
 EVENT_FPS = float(os.environ.get("EVENT_FPS", "3"))
 EVENT_KINDS = {"hold", "raise_object", "hands_up", "ignite", "snatch", "run", "approach"}
+# a sequence ("approaches and then raises a knife") is an action when one of its steps is
 EVENT_STATUS: dict[str, dict] = {}
 _offline = {"engine": None}
 _offline_lock = threading.Lock()
@@ -592,7 +593,7 @@ def search_events(req: EventRequest):
     import json
     parsed = alert_rules.parse(req.text, live.classes())
     rule = parsed.get("rule")
-    if not rule or rule["kind"] not in EVENT_KINDS:
+    if not rule or not {r["kind"] for r in rule.get("steps", [rule])} & EVENT_KINDS:
         return {"event": False}
     if rule["kind"] in alert_rules.OPTIONAL_OBJECT and set(parsed.get("partial", [])) & set(alert_rules.MOVER_WORDS):
         return {"event": False}         # "איש שרץ עם כלב": the normal search knows both running and the dog
@@ -638,7 +639,8 @@ def search_events(req: EventRequest):
                    if b else {"x": 0, "y": 0, "w": 100, "h": 100})
             t = fr["t"]
             key = str(a["person"]) if a["person"] is not None else next(iter(trace), None)
-            results.append({"t": max(0.0, t - 2.0), "dur": 4.0, "best_t": t, "label": rule["label"],
+            start = max(0.0, min(t - 2.0, a.get("since", t) - 1.0))        # a sequence: from its first step
+            results.append({"t": start, "dur": 4.0 if "since" not in a else t + 2.0 - start, "best_t": t, "label": rule["label"],
                             "cls": "event" if b else "scene", "conf": 1.0, "box": box,
                             "why": trace.get(key, [])})
     why = {"rule": rule.get("why"), "frames": len(frames), "checked": checked, "detector_min_conf": live_conf(),

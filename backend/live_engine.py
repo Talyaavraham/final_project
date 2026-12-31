@@ -93,6 +93,14 @@ def _resolve(name):
     return local if os.path.isfile(local) else name
 
 
+def _steps(rule):
+    """what the decision log keeps of a sequence besides what every rule has."""
+    if rule["kind"] != "sequence":
+        return {}
+    return {"window": rule["window"],
+            "steps": [{"label": s["label"], "kind": s["kind"], "object": s["object"]} for s in rule["steps"]]}
+
+
 class LiveEngine:
     def __init__(self):
         self.lock = threading.Lock()          # one frame through the models at a time
@@ -149,7 +157,7 @@ class LiveEngine:
     # ------------------------------------------------------------ rules
     def add_rule(self, rule):
         """-> the rule kept: an existing one when the same alert is already set."""
-        key = lambda r: (r["kind"], r["object"], r["min_people"], r.get("hands", 0))   # same alert = same rule
+        key = alert_rules.rule_key             # same alert = same rule
         with self.rules_lock:
             for r in self.rules:
                 if key(r) == key(rule):
@@ -157,7 +165,8 @@ class LiveEngine:
             self.rules.append(rule)
         self._log({"type": "rule", "time": time.strftime("%H:%M:%S"), "id": rule["id"], "text": rule["text"],
                    "label": rule["label"], "kind": rule["kind"], "object": rule["object"],
-                   "duration": rule["duration"], "source": rule["source"], "why": rule.get("why")})
+                   "duration": rule["duration"], "source": rule["source"], "why": rule.get("why"),
+                   **_steps(rule)})
         print(f"[live] rule: {rule['label']}  kind={rule['kind']} object={rule['object'] or '-'} "
               f"hands={rule.get('hands', 0)} duration={rule['duration']}s  by={rule['source']}  <- \"{rule['text']}\"", flush=True)
         return rule, True
@@ -200,7 +209,7 @@ class LiveEngine:
             for r in self.list_rules():       # the rules that are on, at the top of the new file
                 self._log({"type": "rule", "time": time.strftime("%H:%M:%S"), "id": r["id"], "text": r["text"],
                            "label": r["label"], "kind": r["kind"], "object": r["object"],
-                           "duration": r["duration"], "source": r["source"], "why": r.get("why")})
+                           "duration": r["duration"], "source": r["source"], "why": r.get("why"), **_steps(r)})
 
     def perceive(self, frame, wanted=None, conf=None):
         """One frame -> (persons, objects). The pose model tracks people across
